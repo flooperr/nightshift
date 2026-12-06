@@ -288,7 +288,7 @@ function shiftGear(direction) {
   if(options.mode!=='playing') return;
   if(drive.runMode==='online') {
     shiftFeedbackUntil=0;
-    online.send({type:'shift',direction});
+    online.shift(direction);
     return;
   }
   if(drive.shift(direction)) shiftFeedbackUntil=0;
@@ -451,8 +451,8 @@ function frame(ms) {
     const steer=Number(active('KeyD')||active('ArrowRight'))-Number(active('KeyA')||active('ArrowLeft'));
     let friends;
     if(connected) {
-      online.input(ms,playing?{throttle,brake,steer}:{throttle:false,brake:true,steer:0});
-      friends=online.apply(drive,ms);
+      const controls=playing?{throttle,brake,steer}:{throttle:false,brake:true,steer:0};
+      friends=online.tick(drive,ms,dt,controls);
     } else {
       const steps=Math.ceil(dt/(1/90));
       for(let i=0;i<steps;i++) drive.step(dt/steps,{throttle,brake,steer});
@@ -464,6 +464,10 @@ function frame(ms) {
     const rpm=engineRpm(drive.speed,drive.gear,throttle);
     options.rpm=rpm;
     hudClock+=dt;
+    if(connected) {
+      setText(hudFields.speed,String(speedInMph(drive.speed)));
+      setText(hudFields.gear,String(drive.gear));
+    }
     if(hudClock>=.06){updateHUD(rpm);if(connected) showFriends(friends);hudClock=0;}
     noticeTime=Math.max(0,noticeTime-dt);
     flash=Math.max(0,flash-dt*1.7);

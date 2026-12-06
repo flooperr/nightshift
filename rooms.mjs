@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
-import { Drive, laneX, trafficBlinker } from './driving.js';
+import { Drive, laneX, trafficBlinker, ONLINE_TICK, ONLINE_DRIVE_FIELDS } from './driving.js';
 import { METERS_PER_MILE, ROUTE_LENGTH } from './route.js';
 
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -8,7 +8,7 @@ export const MAX_GAP=METERS_PER_MILE/4;
 const MAX_PLAYERS=4;
 const SPAWN_LANES=[2,1,3,0];
 const IDLE_INPUT={throttle:false,brake:true,steer:0};
-const TICK=1/60;
+
 
 function freshCode(rooms) {
   let code;
@@ -58,6 +58,8 @@ export class CruiseRoom {
       player.slot=slot++;
       player.drive.x=laneX(SPAWN_LANES[player.slot]);
       player.input=IDLE_INPUT;
+      player.inputSequence=0;
+      player.ack=0;
       player.limited=false;
       player.contacts=new Set();
     }
@@ -73,6 +75,7 @@ export class CruiseRoom {
       const limit=Math.min(ROUTE_LENGTH,slowest+MAX_GAP);
       player.limited=limit<ROUTE_LENGTH && limit-drive.distance<Math.max(2,(drive.speed+1)**2/30);
       drive.step(dt,input,{distanceLimit:limit<ROUTE_LENGTH ? limit : Infinity,simulateTraffic:false});
+      player.ack=player.inputSequence;
     }
     // Keep the traffic grid centered on the last driver without shifting cars on the map.
     const anchor=Math.min(...Array.from(this.players,player=>player.drive.distance));
@@ -98,14 +101,14 @@ export class CruiseRoom {
 
   snapshot() {
     const players=Array.from(this.players,({id,name,slot,drive,limited})=>({
-      id,name,slot,x:drive.x,vx:drive.vx,speed:drive.speed,distance:drive.distance,
-      acceleration:drive.acceleration,lateralSlope:drive.lateralSlope,gear:drive.gear,
-      manualShiftTime:drive.manualShiftTime,end:drive.end,limited,
+      id,name,slot,limited,
+      ...Object.fromEntries(ONLINE_DRIVE_FIELDS.map(key=>[key,drive[key]])),
     }));
     const traffic=this.traffic.traffic.map(car=>[
       car.i,car.generation,car.x,this.anchor+car.s,car.vx,car.speed,car.kind,trafficBlinker(car),car.braking,
     ]);
-    return {type:'snapshot',players,traffic};
+    const limit=this.anchor+MAX_GAP;
+    return {type:'snapshot',players,traffic,distanceLimit:limit<ROUTE_LENGTH ? limit : null};
   }
 }
 
@@ -143,7 +146,7 @@ export function attachRooms(server) {
     socket.on('error',()=>socket.terminate());
     socket.on('pong',()=>{player.alive=true;});
     socket.on('close',()=>leave(player));
-    send(player,{type:'hello',id:player.id});
+    send(player,{type:'hello',id:player.id,prediction:true});
     socket.on('message',(raw,binary)=>{
       const now=Date.now();
       if(now-windowStart>=1000) {windowStart=now;count=0;}
@@ -178,15 +181,20 @@ export function attachRooms(server) {
       }
       if(!room.started) return;
       if(type==='drive') {
+        if(message.seq!==undefined) {
+          if(!Number.isSafeInteger(message.seq) || message.seq<=player.inputSequence) return;
+          player.inputSequence=message.seq;
+        }
         player.input={
           throttle:message.throttle===true,brake:message.brake===true,
           steer:message.steer===1 ? 1 : message.steer===-1 ? -1 : 0,
         };
         player.inputTime=now;
       }
-      if(type==='shift' && now-shiftTime>=100) {
+      const direction=type==='shift' ? message.direction : type==='drive' ? message.shift : undefined;
+      if((direction===1 || direction===-1) && now-shiftTime>=85 && !player.drive.end) {
         shiftTime=now;
-        if(!player.drive.shift(message.direction) && message.direction===-1 && player.drive.gear>1) {
+        if(!player.drive.shift(direction) && direction===-1 && player.drive.gear>1) {
           send(player,{type:'shiftBlocked'});
         }
       }
@@ -204,16 +212,16 @@ export function attachRooms(server) {
     const current=performance.now();
     pending=Math.min(pending+(current-previous)/1000,.12);
     previous=current;
-    while(pending>=TICK) {
-      pending-=TICK;
+    while(pending>=ONLINE_TICK) {
+      pending-=ONLINE_TICK;
       ticks++;
       for(const room of rooms.values()) {
         if(!room.started) continue;
-        room.step(TICK,Date.now());
+        room.step(ONLINE_TICK,Date.now());
         if(ticks%3) continue;
         const snapshot=room.snapshot();
         for(const player of room.players) {
-          send(player,{...snapshot,events:player.drive.events.splice(0)});
+          send(player,{...snapshot,ack:player.ack,events:player.drive.events.splice(0)});
         }
       }
     }

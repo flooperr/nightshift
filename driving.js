@@ -8,6 +8,11 @@ export const laneX = lane => (lane - 2) * LANE;
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const ease = (value, target, rate, dt) => target + (value - target) * Math.exp(-rate * dt);
 export const MAX_TRAFFIC_COUNT = 120;
+export const ONLINE_TICK = 1/60;
+export const ONLINE_DRIVE_FIELDS = [
+  'x','distance','vx','speed','lateralSlope','acceleration','gear','manualShiftTime','end',
+  'steerDirection','steerTime','barrierSide','grace',
+];
 export const PLAYER_CAR_SCALE = .88;
 export const MAX_SPEED = mphToMetersPerSecond(150);
 const STEERING_REFERENCE_SPEED = 96;
