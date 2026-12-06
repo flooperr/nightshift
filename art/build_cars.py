@@ -5,6 +5,7 @@ import bpy
 
 OUT = Path(__file__).resolve().parents[1] / 'assets'
 OUT.mkdir(exist_ok=True)
+LOW = False  # set by make(): simpler bevels and cylinders for the low-detail models
 
 def material(name, color, metal=0, rough=.4, emission=0):
     mat = bpy.data.materials.new(name)
@@ -39,11 +40,62 @@ def skin(name, rings, mat, smooth=False):
     faces.append(tuple(range((len(rings)-1)*n, len(rings)*n)))
     return mesh(name, sum(rings, []), faces, mat, smooth)
 
+# Half of a body cross-section, bottom to top: (fraction of width, fraction of
+# height). The tumblehome above the shoulder line (.72) rounds into the roof.
+BODY_PROFILE = [(.80,0),(.94,.05),(.99,.16),(1.0,.45),(1.0,.72),
+                (.985,.82),(.95,.91),(.88,.965),(.72,1.0),(.38,1.02)]
+
+
 def body_ring(y, w, bottom, top):
-    return [(0,y,bottom),(-w*.82,y,bottom),(-w*.99,y,bottom+.10),
-            (-w,y,top-.17),(-w*.95,y,top-.055),(-w*.80,y,top),
-            (0,y,top),(w*.80,y,top),(w*.95,y,top-.055),
-            (w,y,top-.17),(w*.99,y,bottom+.10),(w*.82,y,bottom)]
+    h = top-bottom
+    left = [(-w*a, y, bottom+h*f) for a, f in BODY_PROFILE]
+    right = [(w*a, y, bottom+h*f) for a, f in reversed(BODY_PROFILE)]
+    return [(0,y,bottom)] + left + [(0,y,top+.016)] + right
+
+
+def catmull(p0, p1, p2, p3, t):
+    return tuple(.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t*t*t)
+                 for a, b, c, d in zip(p0, p1, p2, p3))
+
+
+def smooth_sections(sections, steps=3):
+    """Resample body stations along a Catmull-Rom curve for smooth panels."""
+    padded = [sections[0]] + sections + [sections[-1]]
+    out = []
+    for i in range(1, len(padded)-2):
+        for s in range(steps):
+            out.append(catmull(*padded[i-1:i+3], s/steps))
+    out.append(sections[-1])
+    return out
+
+
+def width_at(sections, y):
+    for (y0, w0, *_), (y1, w1, *_) in zip(sections, sections[1:]):
+        if y0 <= y <= y1:
+            return w0+(w1-w0)*(y-y0)/(y1-y0)
+    return sections[-1][1]
+
+
+def pipe(name, points, radius, mat, sides=1):
+    data = bpy.data.curves.new(name, 'CURVE')
+    data.dimensions = '3D'
+    data.bevel_depth = radius
+    data.bevel_resolution = sides
+    data.use_fill_caps = True
+    spline = data.splines.new('POLY')
+    spline.points.add(len(points)-1)
+    for point, value in zip(spline.points, points):
+        point.co = (*value, 1)
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(obj)
+    data.materials.append(mat)
+    bpy.ops.object.select_all(action='DESELECT')
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.convert(target='MESH')
+    for face in obj.data.polygons:
+        face.use_smooth = True
+    return obj
 
 def cabin_ring(y, w, low, high, taper):
     return [(-w,y,low),(-w*taper,y,high-.035),(-w*taper*.84,y,high),
@@ -59,12 +111,12 @@ def box(name, pos, scale, mat, radius=.03, angle=0):
     obj.data.materials.append(mat)
     if radius:
         bevel = obj.modifiers.new('Rounded edges', 'BEVEL')
-        bevel.width, bevel.segments = radius, (1 if radius <= .015 else 2)
+        bevel.width, bevel.segments = radius, (1 if LOW or radius <= .015 else 2)
     return obj
 
 def tube(name, x, y, z, radius, depth, mat, axis='X', sides=24):
     rotation = (0, pi/2, 0) if axis == 'X' else (pi/2, 0, 0)
-    bpy.ops.mesh.primitive_cylinder_add(vertices=sides, radius=radius, depth=depth,
+    bpy.ops.mesh.primitive_cylinder_add(vertices=max(8, sides//2) if LOW else sides, radius=radius, depth=depth,
                                         rotation=rotation, location=(x,y,z))
     obj = bpy.context.object
     obj.name = name
@@ -73,9 +125,11 @@ def tube(name, x, y, z, radius, depth, mat, axis='X', sides=24):
         f.use_smooth = len(f.vertices)==4
     bevel = obj.modifiers.new('Edge', 'BEVEL')
     bevel.width = min(.044, depth*.4)
-    bevel.segments = 2
+    bevel.segments = 1 if LOW else 2
 
-def make(index, name):
+def make(index, name, simple=False):
+    global LOW
+    LOW = simple
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     for mat in list(bpy.data.materials):
@@ -102,7 +156,8 @@ def make(index, name):
                 (-.74,.97,.24,deck+.066),(.72,.94,.24,deck+.065),
                 (1.22,1,.24,deck+.07),(1.72,1,.23,deck+.025),
                 (length-.10,.89,.25,deck-.085),(length,.77,.31,deck-.15)]
-    body = skin('Sculpted body', [body_ring(y,w*width,b,t) for y,w,b,t in sections], paint)
+    body = skin('Sculpted body', [body_ring(y,w*width,b,t) for y,w,b,t in smooth_sections(sections, 1 if simple else 3)],
+                paint, smooth=True)
     # Cut wheel wells into the body, then bevel the fender and fascia edges.
     for x in (-width, width):
         for y in (-arch_y, arch_y):
@@ -115,7 +170,7 @@ def make(index, name):
             bpy.ops.object.modifier_apply(modifier=cut.name)
             bpy.data.objects.remove(cutter, do_unlink=True)
     bevel = body.modifiers.new('Body panel radii', 'BEVEL')
-    bevel.width, bevel.segments = .026, 3
+    bevel.width, bevel.segments = .026, (1 if LOW else 3)
     bevel.harden_normals = True
     normals = body.modifiers.new('Weighted paint normals', 'WEIGHTED_NORMAL')
     normals.keep_sharp = True
@@ -129,7 +184,20 @@ def make(index, name):
                    cabin_ring((rear_roof+front_roof)*.5,cabin_w,deck+.058,roof,.82),
                    cabin_ring(front_roof,cabin_w*.96,deck+.058,roof-.029,.80),
                    cabin_ring(front_glass,cabin_w*.94,deck+.047,deck+.12,.94)]
-    skin('Wraparound glazing', glass_rings, glass)
+    skin('Wraparound glazing', glass_rings, glass, smooth=True)
+    # Window frames: painted A and C pillars, a blacked-out B pillar and a
+    # trim strip along the beltline, so the greenhouse reads as windows.
+    def on_glass(point, lift=.006):
+        return (point[0]*1.025, point[1], point[2]+lift)
+    for low, high in ((0, 1), (5, 4)):
+        pipe('A pillar', [on_glass(glass_rings[4][low]), on_glass(glass_rings[3][high])], .030, paint)
+        pipe('C pillar', [on_glass(glass_rings[1][high]), on_glass(glass_rings[0][low])], .036, paint)
+        if simple:
+            continue
+        pipe('Beltline trim', [on_glass(ring[low], .004) for ring in reversed(glass_rings)], .017, dark)
+        pipe('Roof edge trim', [on_glass(ring[high], -.004) for ring in reversed(glass_rings[1:4])], .014, dark)
+        mid = glass_rings[2]
+        pipe('B pillar', [on_glass(mid[low]), on_glass(mid[high], -.01)], .034, dark)
     roof_rings = []
     for ring in glass_rings[1:4]:
         top = ring[2:4]
@@ -144,7 +212,7 @@ def make(index, name):
                 (.054,(front_roof-rear_roof)*.84,.064),dark,.014)
     if index==5:
         box('Bed liner',(0,-1.58,deck+.015),(1.66,1.23,.074),rubber,.029)
-        for i in range(8):
+        for i in range(0 if simple else 8):
             box('Bed ridge',((i-3.5)*.18,-1.57,deck+.060),(.043,1.09,.013),dark,.004)
         for side in (-1,1):
             box('Bed side',(side*.88,-1.58,deck+.091),(.14,1.29,.18),paint,.043)
@@ -162,7 +230,7 @@ def make(index, name):
         lamp_w, lamp_h = (.15,.30) if tall_lamp else (.53,.096)
         box('Smoked tail housing',(lamp_x,-length+.019,lamp_z),(lamp_w+.065,.088,lamp_h+.053),
             lens,.025,side*.05)
-        for segment in (-1,0,1):
+        for segment in ((0,) if simple else (-1,0,1)):
             shift_x = 0 if tall_lamp else segment*.16
             shift_z = segment*.088 if tall_lamp else 0
             box('Rear LED element',(lamp_x+shift_x,-length-.030,lamp_z+shift_z),
@@ -172,20 +240,46 @@ def make(index, name):
             box('Flush door handle',(x*.991,handle_y,deck-.089),(.033,.145,.040),metal,.009)
         if index in (2,4,6):
             box('Window division',(side*cabin_w*.94,-.38,deck+(roof-deck)*.30),(.043,.059,(roof-deck)*.55),dark,.012)
-        box('Front light',(x*.645,length-.052,deck-.17),(.43,.19,.074),head,.026,-side*.18)
+        # Headlamp: smoked housing, two projector lenses and a running-light blade.
         box('Headlamp housing',(x*.645,length-.107,deck-.17),(.51,.22,.125),dark,.034,-side*.18)
+        box('Front light',(x*.645,length-.050,deck-.205),(.40,.17,.030),head,.012,-side*.18)
+        box('Daytime running light',(x*.645,length-.046,deck-.122),(.45,.17,.016),head,.006,-side*.18)
+        if simple:
+            # Low-detail model: tire, dark rim face and a hub per wheel.
+            for y in (-arch_y, arch_y):
+                tube('Tire',x*.91,y,radius,radius,.257,rubber,sides=24)
+                tube('Recessed rim',x*1.046,y,radius,radius*.72,.041,dark,sides=24)
+                tube('Hub',x*1.08,y,radius,radius*.45,.03,metal,sides=16)
+            continue
+        for lens_x in (.55, .74):
+            tube('Projector lens',x*lens_x,length-.025-(lens_x-.55)*.10,deck-.165,
+                 .036,.04,head,'Y',16)
         tube('Titanium exhaust',x*.59,-length-.045,.30,.051,.13,metal,'Y',20)
+        # Panel seams follow the body surface at each door edge.
+        seams = {0:[.95,-.45],5:[.95,-.10],6:[.95,-.05]}.get(index,[.95,0,-.92])
+        for seam_y in seams:
+            seam_x = side*width*width_at(sections, seam_y)*1.003
+            box('Door seam',(seam_x,seam_y,deck-.17),(.012,.007,.42),dark,0)
         for y in (-arch_y, arch_y):
-            tube('Tire',x*.91,y,radius,radius,.257,rubber,sides=20)
-            tube('Recessed rim',x*1.046,y,radius,radius*.72,.041,dark,sides=20)
-            tube('Outer alloy lip',x*1.07,y,radius,radius*.66,.018,metal,sides=20)
-            tube('Wheel barrel',x*1.084,y,radius,radius*.56,.02,dark,sides=20)
-            tube('Hub',x*1.107,y,radius,.069,.034,metal, sides=20)
+            tube('Tire',x*.91,y,radius,radius,.257,rubber,sides=24)
+            tube('Recessed rim',x*1.046,y,radius,radius*.72,.041,dark,sides=24)
+            lip = [(x*1.072, y+cos(t)*radius*.68, radius+sin(t)*radius*.68)
+                   for t in [tau*k/28 for k in range(29)]]
+            pipe('Outer alloy lip', lip, .012, metal)
+            tube('Brake disc',x*1.074,y,radius,radius*.50,.010,metal,sides=20)
+            box('Brake caliper',(x*1.084,y,radius+radius*.34),(.022,.12,.07),signal,.008)
+            tube('Hub',x*1.107,y,radius,.052,.034,metal,sides=16)
+            tube('Center cap',x*1.118,y,radius,.030,.012,dark,sides=16)
             for i in range(5):
-                a = tau*i/5
-                spoke = box('Forged spoke',(x*1.105,y+cos(a)*.138,radius+sin(a)*.138),
-                            (.025,.145,.034),metal,.006)
-                spoke.rotation_euler.x = a
+                for twin in (-.11, .11):
+                    a = tau*i/5+twin
+                    spoke = box('Split spoke',(x*1.100,y+cos(a)*.142,radius+sin(a)*.142),
+                                (.020,.150,.016),metal,.004)
+                    spoke.rotation_euler.x = a
+            # Black arch trim around the top of each wheel well.
+            arc = [(x*.995, y+cos(t)*(radius+.07), radius+sin(t)*(radius+.07))
+                   for t in [pi*k/14 for k in range(15)]]
+            pipe('Arch trim', arc, .02, dark)
     box('Rear diffuser',(0,-length+.055,.285),(1.43,.22,.15),dark,.044)
     if index in (2,4):
         box('Full-width light bar',(0,-length-.026,deck-.105),(1.27,.034,.028),tail,.010)
@@ -193,6 +287,8 @@ def make(index, name):
     box('Number plate',(0,-length-.062,deck-.203),(.34,.028,.113),plate,.012)
     box('Rear badge',(0,-length-.053,deck-.070),(.086,.028,.037),metal,.010)
     box('Front intake',(0,length-.002,deck-.28),(1.26,.145,.163),dark,.042)
+    for k in range(0 if simple else 3):
+        box('Grille bar',(0,length+.004,deck-.33+k*.05),(1.12,.02,.012),metal,.004)
     box('Front splitter',(0,length-.12,.272),(1.69,.37,.07),dark,.029)
     if index == 0:
         for side in (-1,1):
@@ -202,10 +298,14 @@ def make(index, name):
             box('Wing end plate',(side*.84,-length+.34,deck+.264),(.048,.41,.135),paint,.02)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.object.select_all(action='SELECT')
-    bpy.ops.wm.save_as_mainfile(filepath=str(OUT.parent/'art'/f'{name}.blend'),compress=True)
-    bpy.ops.export_scene.gltf(filepath=str(OUT/f'{name}.glb'), export_format='GLB',
-                              export_apply=True, export_yup=True,
+    if not simple:
+        bpy.ops.wm.save_as_mainfile(filepath=str(OUT.parent/'art'/f'{name}.blend'),compress=True)
+    bpy.ops.export_scene.gltf(filepath=str(OUT/f'{name}{"-low" if simple else ""}.glb'),
+                              export_format='GLB', export_apply=True, export_yup=True,
                               export_materials='EXPORT')
 
+# Each vehicle is exported twice: full detail, and a "-low" model that the
+# Performance and Ultra Low graphics modes draw instead.
 for i, name in enumerate(('coupe','sedan','suv','hatchback','wagon','pickup','van')):
     make(i, name)
+    make(i, name, simple=True)

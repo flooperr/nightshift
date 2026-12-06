@@ -238,3 +238,15 @@ body[data-graphics="ultra"] .vignette{display:none}
 .top-actions .fps-counter{align-self:center;margin:0 2px 0 0;padding:4px 6px;
   background:#0a111edb;border-radius:3px;color:var(--soft);white-space:nowrap;
   font:500 10px/1.2 Space,monospace;font-variant-numeric:tabular-nums;pointer-events:none}
+#code-prompt{width:min(340px,calc(100vw - 26px));padding:22px;color:var(--fg);border:1px solid #6d9ab266;border-radius:14px;
+  background:linear-gradient(155deg,#152235,#0d1522 62%);box-shadow:0 24px 90px #020409cc}
+#code-prompt::backdrop{background:#040913b8;backdrop-filter:blur(5px)}
+body[data-graphics="ultra"] #code-prompt::backdrop{backdrop-filter:none}
+#code-prompt h2{font:800 40px/.85 Barlow,Impact,sans-serif;margin:0 0 16px}
+#code-input{width:100%;box-sizing:border-box;padding:10px 12px;background:#09111f;color:var(--fg);font:600 22px/1 Space,system-ui,sans-serif;
+  letter-spacing:.4em;text-align:center;border:1px solid #44607b;border-radius:6px}
+#code-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+#code-message{min-height:18px;margin:10px 0 12px;font-size:12px;color:var(--accent)}
+#code-message.wrong{color:#ff6b7a}
+.code-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.code-actions button{margin:0;width:100%;min-height:40px;border-radius:6px}

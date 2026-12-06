@@ -59,6 +59,26 @@ function makeGlow() {
   return new T.CanvasTexture(c);
 }
 
+// A light cone: narrow and bright at the top, wide and faint at the ground.
+function makeBeam() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  for (let y = 0; y < 128; y++) {
+    const t = y/127;
+    const half = 4+t*28;
+    const g = ctx.createLinearGradient(32-half,0,32+half,0);
+    const alpha = Math.pow(1-t,1.6)*.9+.04*(1-t);
+    g.addColorStop(0,'rgba(255,255,255,0)');
+    g.addColorStop(.5,'rgba(255,255,255,'+alpha.toFixed(3)+')');
+    g.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,y,64,1);
+  }
+  return new T.CanvasTexture(c);
+}
+
 function backdrop() {
   const mat = new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false, fog:false,
@@ -117,6 +137,33 @@ function backdrop() {
           color+=mix(vec3(.118,.049,.125),vec3(.037,.098,.154),smoothstep(-.3,.7,az))
             *shelf*(1.-smoothstep(.08,.26,y))*.55;
         }
+        if(detail>1.5){
+          // High only: a second, finer star field and a distant city skyline
+          // on the horizon with lit windows, rooftop beacons and city haze.
+          vec2 tiny=vec2(az*410.,ray.y*360.);
+          float twinkle=.6+.4*sin(skyTime*1.3+rand(floor(tiny)+3.)*40.);
+          color+=vec3(.55,.62,.80)*step(.991,rand(floor(tiny)))
+            *(1.-smoothstep(.05,.22,length(fract(tiny)-.5)))*twinkle*smoothstep(.06,.3,y)*.7;
+          color+=vec3(.105,.062,.13)*exp(-y*26.)*.55;
+          for(int layer=0;layer<2;layer++){
+            float l=float(layer);
+            float width=90.+l*70.;
+            float col=floor(az*width+l*31.);
+            float cluster=.45+.55*smoothstep(-1.3,.5,cos(az*1.4-.25+l*.8));
+            float top=(.010+.050*pow(rand(vec2(col,3.+l)),2.4)*cluster)*(1.-l*.42);
+            float inside=step(ray.y,top)*step(-.01,ray.y);
+            vec2 win=vec2(az*width*9.,ray.y*(820.-l*260.));
+            vec2 cell=floor(win);
+            float lit=step(.74,rand(cell+col*7.))*step(.28,fract(win.x))*step(.32,fract(win.y));
+            vec3 warm=mix(vec3(.95,.70,.45),vec3(.55,.75,1.),rand(cell+1.));
+            vec3 body=mix(vec3(.028,.032,.058),vec3(.075,.070,.11),l);
+            vec3 tower=body+warm*lit*(.30-l*.12)*smoothstep(.002,.008,top-ray.y);
+            float beacon=step(.82,rand(vec2(col,9.)))*exp(-length(vec2(fract(az*width+l*31.)-.5,(ray.y-top-.0016)*width*1.2))*9.)
+              *(.5+.5*sin(skyTime*2.4+col));
+            color=mix(color,tower,inside*(1.-l*.35));
+            color+=vec3(1.,.18,.22)*beacon*.9;
+          }
+        }
 
         vec3 planet=normalize(vec3(.42,.30,-1.));
         vec2 q=vec2(dot(ray,normalize(vec3(1.,0.,.42))),dot(ray,vec3(-.10,.959,.247)));
@@ -168,13 +215,13 @@ function backdrop() {
 
 function wetHighway() {
   const material = new T.ShaderMaterial({
-    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0} },
+    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0}, highDetail:{value:0}, rainTime:{value:0} },
     vertexShader:`
       varying vec3 road;
       void main(){road=vec3((uv.x-.5)*22.7,0.,160.-uv.y*1050.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
     `,
     fragmentShader:`
-      uniform float travel,player,beams,heading,lowDetail;
+      uniform float travel,player,beams,heading,lowDetail,highDetail,rainTime;
       varying vec3 road;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
       float noise(vec2 p){
@@ -236,6 +283,22 @@ function wetHighway() {
         vec3 neonTint=mix(vec3(.066,.184,.234),vec3(.218,.080,.209),smoothstep(-4.,4.,x));
         c+=vec3(.105,.157,.205)*street + neonTint*streak*(.39+film*1.35);
         c+=vec3(.047,.061,.108)*film*(1.-smoothstep(90.,210.,abs(road.z)));
+        if(highDetail>.5){
+          // High only: long lamp reflections that stretch toward the driver
+          // across the wet lanes, and rain rings rippling in the puddles.
+          float toLamp=mod(z+24.,48.)-24.;
+          float behind=step(toLamp,0.)*exp(toLamp*.085);
+          float shimmer=.65+.35*noise(vec2(x*2.6,z*1.4-rainTime*3.));
+          float column=exp(-pow((side-8.55)*1.35,2.))+exp(-pow((side-7.2)*1.9,2.))*.35;
+          c+=vec3(.30,.42,.55)*column*behind*shimmer*(.35+film*1.4)*(1.-smoothstep(60.,180.,abs(road.z)));
+          vec2 drop=vec2(x,z)*1.25;
+          vec2 dropCell=floor(drop);
+          float age=fract(rainTime*.9+hash(dropCell));
+          float ring=length(fract(drop)-.25-.5*vec2(hash(dropCell+3.),hash(dropCell+7.)))-age*.42;
+          float ripple=exp(-ring*ring*900.)*(1.-age)*step(.45,hash(dropCell+11.));
+          c+=vec3(.20,.26,.34)*ripple*puddles*(1.-smoothstep(6.,28.,abs(road.z)));
+          c+=vec3(.05,.06,.085)*pow(film,3.)*exp(-max(0.,-road.z)*.01);
+        }
         float ahead=max(0.,-road.z);
         float center=player+heading*ahead;
         float lateral=x-center;
@@ -259,6 +322,7 @@ function wetHighway() {
 }
 
 const CHUNK = 144;
+const RAIN_BASE = 126, RAIN_MAX = 300;
 function roadside(texture,cash=false) {
   const patterns = [];
   for (let variant=0;variant<4;variant++) {
@@ -436,7 +500,10 @@ export class World {
     this.lampBulbs=batch(unit,makeBasic(0xc3edff),lampCount);
     this.lampHalos=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,color:0xa0d7ff,
       transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.8}),lampCount);
-    this.scene.add(this.lampPosts,this.lampBulbs,this.lampHalos);
+    // High only: a soft cone of light falling through the rain under each lamp.
+    this.lampBeams=batch(plane,new T.MeshBasicMaterial({map:makeBeam(),color:0x9fd2ff,
+      transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.34,side:T.DoubleSide,fog:false}),lampCount);
+    this.scene.add(this.lampPosts,this.lampBulbs,this.lampHalos,this.lampBeams);
     this.road=wetHighway();
     this.scene.add(this.road);
     this.freeway=new FreewayScenery(this.scene);
@@ -467,35 +534,60 @@ export class World {
 
   async populate() {
     const loader=new GLTFLoader();
-    const [bodies,cockpit]=await Promise.all([
+    const accent=getComputedStyle(this.canvas).getPropertyValue('--accent').trim();
+    // Every vehicle and the cabin come in two builds: full detail, and a
+    // "-low" model that Performance and Ultra Low draw at full resolution.
+    const [bodies,simpleBodies,cockpit,simpleCockpit]=await Promise.all([
       Promise.all(TRAFFIC_MODELS.map(({name})=>loadBody(loader,name))),
-      loadCockpit(loader,getComputedStyle(this.canvas).getPropertyValue('--accent').trim()),
+      Promise.all(TRAFFIC_MODELS.map(({name})=>loadBody(loader,name+'-low'))),
+      loadCockpit(loader,accent),
+      loadCockpit(loader,accent,true),
     ]);
-    this.cockpit=cockpit;
     this.clearGlass=[.035,.075].map(opacity=>new T.MeshBasicMaterial({
       color:0x426583,opacity,transparent:true,depthWrite:false,side:T.DoubleSide,
     }));
-    cockpit.interior.traverse(part=>part.layers.set(COCKPIT_LAYER));
-    for(const pane of cockpit.panes) pane.layers.set(GLASS_LAYER);
-    this.camera.add(cockpit.interior);
-    this.resizeGlass();
-    this.fleets=bodies.map(parts=>parts.map(part=>{
+    for(const cabin of [cockpit,simpleCockpit]) {
+      cabin.interior.traverse(part=>part.layers.set(COCKPIT_LAYER));
+      for(const pane of cabin.panes) pane.layers.set(GLASS_LAYER);
+    }
+    this.cockpits={full:cockpit,simple:simpleCockpit};
+    const fleet=models=>models.map(parts=>parts.map(part=>{
       const mesh=batch(part.geometry,part.material,MAX_TRAFFIC_COUNT);
       this.scene.add(mesh);
       return mesh;
     }));
+    this.fleetSets={full:fleet(bodies),simple:fleet(simpleBodies)};
     this.playerExterior=bodies[0].map(part=>{
       const mesh=batch(part.geometry,part.material,1);
       mesh.layers.set(PLAYER_EXTERIOR_LAYER);
       this.scene.add(mesh);
       return mesh;
     });
-    this.vehicleBatches=[...this.fleets.flat(),...this.playerExterior];
+    this.vehicleBatches=[...this.fleetSets.full.flat(),...this.fleetSets.simple.flat(),...this.playerExterior];
+    this.applyDetail();
+  }
+
+  applyDetail() {
+    if(!this.cockpits) return;
+    const detail=this.simpleModels ? 'simple' : 'full';
+    for(const [key,set] of Object.entries(this.fleetSets)) {
+      for(const mesh of set.flat()) mesh.visible=key===detail;
+    }
+    this.fleets=this.fleetSets[detail];
+    const cabin=this.cockpits[detail];
+    if(this.cockpit===cabin) return;
+    if(this.cockpit) this.camera.remove(this.cockpit.interior);
+    this.cockpit=cabin;
+    this.camera.add(cabin.interior);
+    this.sharpGlass=undefined;
+    this.resizeGlass();
   }
 
   makeRain() {
-    const positions=new Float32Array(126*6);
-    this.rainSeeds=Array.from({length:126},(_,i)=>[mixSeed(i+1),mixSeed(i+712),mixSeed(i+401)]);
+    // High draws every drop; the other modes draw the first RAIN_BASE.
+    const positions=new Float32Array(RAIN_MAX*6);
+    this.rainCount=RAIN_BASE;
+    this.rainSeeds=Array.from({length:RAIN_MAX},(_,i)=>[mixSeed(i+1),mixSeed(i+712),mixSeed(i+401)]);
     const geometry=new T.BufferGeometry();
     geometry.setAttribute('position',new T.BufferAttribute(positions,3));
     this.rain=new T.LineSegments(geometry,new T.LineBasicMaterial({color:0xabc5e6,transparent:true,
@@ -505,7 +597,7 @@ export class World {
   }
 
   drawStreetLights(frame,distance,ramps) {
-    const pieces=[this.lampPosts,this.lampBulbs,this.lampHalos];
+    const pieces=[this.lampPosts,this.lampBulbs,this.lampHalos,this.lampBeams];
     for(const mesh of pieces) mesh.count=0;
     const phase=distance%48;
     for(let j=-3;j<(this.ultra?11:15);j++) {
@@ -521,6 +613,7 @@ export class World {
           Math.abs(poleX-bulbX)+.12,.13,.15,undefined,arm.yaw);
         boxAt(this.lampBulbs,this.lampBulbs.count,bulb.x,6.45,bulb.z,.85,.12,.28,undefined,bulb.yaw);
         if(!this.ultra) boxAt(this.lampHalos,this.lampHalos.count,bulb.x,6.44,bulb.z+.035,4.25,3.15,1);
+        if(this.high) boxAt(this.lampBeams,this.lampBeams.count,bulb.x,3.2,bulb.z,6.2,6.4,1,undefined,bulb.yaw);
       }
     }
     pieces.forEach(mesh=>{if(mesh.count) flush(mesh);});
@@ -542,14 +635,26 @@ export class World {
     if(this.quality===quality) return;
     this.quality=quality;
     this.ultra=quality==='ultra';
-    const limit={ultra:.70,performance:.82,balanced:1.25,high:1.75}[quality];
-    this.maxDpr=Math.min(window.devicePixelRatio,limit);
+    // The lower modes save time by drawing simpler things, never by blurring:
+    // every mode renders at least at the screen's native resolution.
+    this.simpleModels=quality==='ultra' || quality==='performance';
+    this.high=quality==='high';
+    const limit={ultra:1,performance:1,balanced:1.25,high:1.75}[quality];
+    // High supersamples: up to 1.5x the screen's pixels (adapt() trims it back
+    // toward native if the frame rate drops).
+    this.maxDpr=this.high ? Math.min(2,Math.max(1,window.devicePixelRatio)*1.5)
+      : Math.min(window.devicePixelRatio,limit);
+    this.road.material.uniforms.highDetail.value=Number(this.high);
+    this.rainCount=this.high?RAIN_MAX:RAIN_BASE;
+    this.rain.geometry.setDrawRange(0,this.rainCount*2);
+    this.rain.material.opacity=this.high?.16:.13;
+    this.lampBeams.visible=this.high;
     this.scene.environment=this.ultra?null:this.environment.texture;
     this.headlights.visible=!this.ultra;
     for(const {light} of this.streetLights) light.visible=!this.ultra;
     this.rain.visible=!this.ultra;
     this.road.material.uniforms.lowDetail.value=Number(this.ultra);
-    this.mirrors.setReduced(this.ultra);
+    this.applyDetail();
     this.dpr=this.maxDpr;
     this.frames=this.time=0;
     this.resize();
@@ -560,8 +665,7 @@ export class World {
     const h=this.canvas.clientHeight || window.innerHeight;
     this.camera.aspect=w/h;
     this.camera.updateProjectionMatrix();
-    const scale=this.ultra?Math.min(this.dpr,560/h):this.dpr;
-    this.renderer.setPixelRatio(scale);
+    this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w,h,false);
     if(this.cockpit) this.resizeGlass();
   }
@@ -709,7 +813,8 @@ export class World {
     this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinIllumination);
     this.sky.position.copy(position);
     this.sky.material.uniforms.skyTime.value=clock;
-    this.sky.material.uniforms.detail.value=this.ultra || options.graphics==='performance'?0:1;
+    this.sky.material.uniforms.detail.value=this.ultra || options.graphics==='performance'?0:this.high?2:1;
+    this.road.material.uniforms.rainTime.value=clock;
 
     const travel=drive.distance;
     const frame=routeFrame(travel);
@@ -746,7 +851,7 @@ export class World {
     this.road.material.uniforms.beams.value=demo?.78:1.00;
     if(!this.ultra) {
       const attr=this.rain.geometry.attributes.position;
-      for(let i=0;i<this.rainSeeds.length;i++) {
+      for(let i=0;i<this.rainCount;i++) {
         const [sx,sy,sz]=this.rainSeeds[i];
         const ttl=(sy+clock*(demo?.17:.35+fastest*.4))%1;
         const x=(sx-.5)*37+drive.x+ttl*1.3;
@@ -763,7 +868,7 @@ export class World {
     this.setVehicles(drive,demo,frame);
     this.renderCabin(sharp);
     if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
-      const mirrorRate=this.ultra?10:options.graphics==='performance'?20:30;
+      const mirrorRate=30;
       this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap,mirrorRate);
     }
     if(options.mode==='playing' && dt>0) this.adapt(dt);
@@ -774,7 +879,8 @@ export class World {
     this.time+=dt;
     if(this.time<2.4) return;
     const fps=this.frames/this.time;
-    const floor=this.ultra?.48:.65;
+    // Adaptive resolution only trims supersampling; it never drops below native.
+    const floor=Math.min(1,this.maxDpr);
     if(fps<47 && this.dpr>floor) {
       this.dpr=Math.max(floor,this.dpr-.14);
       this.resize();

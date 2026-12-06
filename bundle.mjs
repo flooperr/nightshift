@@ -13,7 +13,8 @@ const esbuild=process.env.ESBUILD_BINARY;
 const script=execFileSync(esbuild||'npx',esbuild?args:['--no-install','esbuild',...args],{
   cwd,encoding:'utf8',maxBuffer:16*1024*1024,
 });
-const models=Object.fromEntries([...TRAFFIC_MODELS.map(model=>model.name),'cockpit'].map(name=>[
+const modelNames=[...TRAFFIC_MODELS.map(model=>model.name),'cockpit'];
+const models=Object.fromEntries([...modelNames,...modelNames.map(name=>name+'-low')].map(name=>[
   name,data(`./assets/${name}.glb`,'model/gltf-binary'),
 ]));
 const css=read('./style.css').toString().replace(/\.\/assets\/(display|text)\.woff2/g,

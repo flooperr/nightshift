@@ -15,6 +15,8 @@ export const ONLINE_DRIVE_FIELDS = [
 ];
 export const PLAYER_CAR_SCALE = .88;
 export const MAX_SPEED = mphToMetersPerSecond(150);
+// The secret code raises the cap (offline runs only).
+export const UNLOCKED_SPEED = mphToMetersPerSecond(210);
 const STEERING_REFERENCE_SPEED = 96;
 export const BARRIER_FACE = 9.55;
 const BARRIER_OFFSET = BARRIER_FACE - .91;
@@ -69,6 +71,7 @@ export function trafficBlinker(car) {
 export class Drive {
   constructor(random = Math.random) {
     this.random = random;
+    this.topSpeed = MAX_SPEED;
     this.reset();
   }
 
@@ -185,14 +188,17 @@ export class Drive {
     if (!this.comboTime) this.combo = 0;
     const previousSpeed = this.speed;
     this.manualShiftTime = Math.max(0,this.manualShiftTime-dt);
-    if(this.automatic) this.gear = gearForSpeed(previousSpeed);
-    const speedRatio = previousSpeed / MAX_SPEED;
+    const overdrive = this.topSpeed > MAX_SPEED;
+    if(this.automatic) this.gear = gearForSpeed(previousSpeed,overdrive);
+    const speedRatio = previousSpeed / this.topSpeed;
     // Drive force tapers as speed rises, while aerodynamic drag grows with speed squared.
     const drag = 1.2 + 3.9 * speedRatio ** 2;
     const engine = 10.86 - 4.25 * speedRatio ** 1.4;
-    const acceleration = input.throttle ? throttleAcceleration(previousSpeed,this.gear,engine,drag) : -drag;
-    const gearLimit = GEAR_SPEED_LIMITS[this.gear-1];
-    const speedLimit = Math.min(MAX_SPEED,Math.max(previousSpeed,gearLimit));
+    const acceleration = input.throttle ? throttleAcceleration(previousSpeed,this.gear,engine,drag,overdrive) : -drag;
+    const gearLimit = overdrive && this.gear===GEAR_SPEED_LIMITS.length ? this.topSpeed : GEAR_SPEED_LIMITS[this.gear-1];
+    // If the cap drops mid-run (the reset code), ease down to it instead of snapping.
+    const cap = previousSpeed > this.topSpeed ? Math.max(this.topSpeed, previousSpeed - 9 * dt) : this.topSpeed;
+    const speedLimit = Math.min(cap,Math.max(previousSpeed,gearLimit));
     this.speed = clamp(this.speed + (acceleration - (input.brake ? 23 : 0)) * dt, 0, speedLimit);
     const roomAhead = Math.max(0,distanceLimit-this.distance);
     this.speed = Math.min(this.speed,Math.sqrt(2*15*roomAhead),roomAhead/dt);

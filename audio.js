@@ -1,4 +1,4 @@
-import { clamp, MAX_SPEED } from './driving.js';
+import { clamp, MAX_SPEED, UNLOCKED_SPEED } from './driving.js';
 
 // One 720° cycle with six evenly spaced firings and small differences in pulse
 // strength. The two waveforms model low exhaust pressure and sharper intake pulses.
@@ -108,7 +108,7 @@ export class EngineAudio {
     this.gear=gear;
     const sinceShift=t-(this.shiftedAt??-1);
     const load=brake ? 0 : Number(throttle)*(1-.78*Math.max(0,1-sinceShift/.15));
-    const speedRatio=clamp(speed/MAX_SPEED,0,1);
+    const speedRatio=clamp(speed/MAX_SPEED,0,UNLOCKED_SPEED/MAX_SPEED);
     const rev=clamp((rpm-850)/6650,0,1);
     const idleFlutter=(1-rev)**3*(11*Math.sin(t*39)+17*Math.sin(t*21));
     const cycle=(rpm+idleFlutter)/120;

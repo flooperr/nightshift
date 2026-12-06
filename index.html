@@ -51,7 +51,7 @@
     </aside>
     <ul class="controls-guide" aria-label="Driving controls">
       <li><kbd>W</kbd> Gas</li><li><kbd>S</kbd> Brake</li><li><kbd>A / D</kbd> Steer</li>
-      <li><kbd>LMB / RMB</kbd> Shift + / −</li><li><kbd>Esc</kbd> Pause</li><li><kbd>M</kbd> Sound</li>
+      <li><kbd>LMB / RMB</kbd> Shift + / −</li><li><kbd>Esc</kbd> Pause</li><li><kbd>M</kbd> Sound</li><li><kbd>G</kbd> Mirrors</li>
     </ul>
     <div class="mirror mirror-left"><canvas id="mirror-left" width="360" height="148" role="img" aria-label="Left rear-view mirror"></canvas></div>
     <div class="mirror mirror-right"><canvas id="mirror-right" width="360" height="148" role="img" aria-label="Right rear-view mirror"></canvas></div>
@@ -174,10 +174,10 @@
           <select id="settings-graphics" name="graphics" aria-describedby="graphics-help">
             <option value="ultra">Ultra Low</option>
             <option value="performance">Performance</option>
-            <option value="balanced" selected>Balanced</option>
-            <option value="high">High</option>
+            <option value="balanced">Balanced</option>
+            <option value="high" selected>High</option>
           </select>
-          <small id="graphics-help">Ultra Low reduces effects and mirror update speed while keeping the 3D view where available.</small>
+          <small id="graphics-help">Performance and Ultra Low draw simpler cars, cabin, sky and scenery at full sharpness.</small>
         </div>
         <div class="settings-row">
           <label for="settings-motion">Camera motion</label>
@@ -195,7 +195,7 @@
           <small id="hud-help">Minimal hides the exit list and control hints.</small>
         </div>
         <div class="settings-row">
-          <label for="settings-mirrors">Side mirrors</label>
+          <label for="settings-mirrors">Side mirrors (G)</label>
           <input id="settings-mirrors" name="mirrors" type="checkbox" checked>
         </div>
       </fieldset>
@@ -210,6 +210,17 @@
         <p id="settings-traffic-lock" hidden></p>
       </fieldset>
       <button class="primary settings-done" value="done" autofocus>Done</button>
+    </form>
+  </dialog>
+  <dialog id="code-prompt" aria-labelledby="code-title">
+    <form id="code-form">
+      <h2 id="code-title">Enter code</h2>
+      <input id="code-input" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Code" aria-describedby="code-message">
+      <p id="code-message" role="status"></p>
+      <div class="code-actions">
+        <button class="secondary" id="code-cancel" type="button">Cancel</button>
+        <button class="primary" type="submit">Enter</button>
+      </div>
     </form>
   </dialog>
   <script type="module" src="./main.js"></script>

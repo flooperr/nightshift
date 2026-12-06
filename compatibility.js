@@ -34,10 +34,11 @@ export class CompatibilityWorld {
   }
 
   resize() {
-    const limit={ultra:.68,performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
+    // Lower modes draw fewer details (see draw); they keep native resolution.
+    const limit={ultra:1,performance:1,balanced:1.25,high:1.65}[this.quality]??1.25;
     this.w=this.canvas.clientWidth||innerWidth;
     this.h=this.canvas.clientHeight||innerHeight;
-    const dpr=Math.min(devicePixelRatio,limit,this.quality==='ultra'?520/this.h:Infinity);
+    const dpr=Math.min(devicePixelRatio,limit);
     this.canvas.width=Math.round(this.w*dpr);
     this.canvas.height=Math.round(this.h*dpr);
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -531,25 +532,41 @@ export class CompatibilityWorld {
       [clusterX+clusterW+17,clusterY+5],[clusterX+clusterW+8,clusterY+clusterW*.415+5],
       [clusterX-7,clusterY+clusterW*.415+5]],'#0b121c');
     c.drawImage(this.cockpitDisplay.driverCanvas,clusterX,clusterY,clusterW,clusterW*.415);
-    const screenW=Math.min(w*.17,h*.128),screenH=screenW*1.36;
-    const screenX=w*.65-screenW/2,screenY=h*.777;
-    c.fillStyle='#657786';c.fillRect(screenX-2,screenY-2,screenW+4,screenH+4);
+    // Portrait center screen in a piano-black frame, flanked by round vents.
+    const screenW=Math.min(w*.12,h*.16),screenH=screenW*1.43;
+    const screenX=w*.66-screenW/2,screenY=h*.715;
+    c.fillStyle='#05070a';c.fillRect(screenX-4,screenY-4,screenW+8,screenH+8);
     c.drawImage(this.cockpitDisplay.consoleCanvas,screenX,screenY,screenW,screenH);
+    for(const vx of [screenX-screenW*.45,screenX+screenW*1.45]) {
+      const vr=screenW*.2;
+      c.fillStyle='#b9c2cc';c.beginPath();c.arc(vx,h*.79,vr,0,Math.PI*2);c.fill();
+      c.fillStyle=this.accent;c.beginPath();c.arc(vx,h*.79,vr*.88,0,Math.PI*2);c.fill();
+      c.fillStyle='#07090c';c.beginPath();c.arc(vx,h*.79,vr*.8,0,Math.PI*2);c.fill();
+    }
     const wheelScale=.86/(.86+COCKPIT_PULLBACK);
-    const radius=Math.min(w*.188,h*.188)*wheelScale;
-    const wheelCenterY=clusterY+clusterW*.435;
+    const radius=Math.min(w*.17,h*.17)*wheelScale;
+    const wheelCenterY=clusterY+clusterW*.50;
     c.save();
     c.translate(clusterCenter,wheelCenterY);
     c.rotate(-options.wheelAngle);
-    c.strokeStyle='#222d3a';c.lineWidth=radius*.24;
-    c.beginPath();c.ellipse(0,0,radius,radius*.94,0,Math.PI*.78,Math.PI*2.22);c.closePath();c.stroke();
-    c.strokeStyle='#536476';c.lineWidth=radius*.037;c.stroke();
-    c.fillStyle='#36485b';c.fillRect(-radius*.94,-radius*.085,radius*1.88,radius*.16);
-    c.fillRect(-radius*.11,0,radius*.22,radius*.65);
-    c.fillStyle='#17202c';
-    c.beginPath();c.ellipse(0,0,radius*.30,radius*.23,0,0,Math.PI*2);c.fill();
-    c.fillStyle=this.accent;
-    c.fillRect(-radius*.06,-radius*.98,radius*.12,radius*.085);
+    // Sport wheel: round top, flat bottom, twin spokes and an airbag cover.
+    const bottom=radius*.78;
+    c.beginPath();c.rect(-radius*1.3,-radius*1.3,radius*2.6,radius*1.3+bottom);c.save();c.clip();
+    c.strokeStyle='#1d1f24';c.lineWidth=radius*.2;
+    c.beginPath();c.ellipse(0,0,radius,radius,0,0,Math.PI*2);c.stroke();
+    c.restore();
+    c.lineCap='round';
+    const flat=Math.sqrt(Math.max(0,radius*radius-bottom*bottom));
+    c.beginPath();c.moveTo(-flat,bottom);c.lineTo(flat,bottom);c.stroke();
+    c.strokeStyle='#0b0c0f';c.lineWidth=radius*.09;
+    for(const side of [-1,1]) for(const y of [-.14,.14]) {
+      c.beginPath();c.moveTo(side*radius*.28,y*radius);c.lineTo(side*radius*.92,y*radius*1.1);c.stroke();
+    }
+    c.beginPath();c.moveTo(0,radius*.2);c.lineTo(0,bottom);c.stroke();
+    c.lineCap='butt';
+    c.fillStyle='#1a1b1f';
+    c.beginPath();c.roundRect(-radius*.30,-radius*.24,radius*.6,radius*.48,radius*.14);c.fill();
+    c.fillStyle='#c9d0d8';c.fillRect(-radius*.07,-radius*.04,radius*.14,radius*.06);
     c.restore();
     c.textAlign='start';
   }

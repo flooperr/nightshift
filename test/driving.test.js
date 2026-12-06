@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Drive, laneX, trafficBlinker, MAX_SPEED } from '../driving.js';
+import { Drive, laneX, trafficBlinker, MAX_SPEED, UNLOCKED_SPEED } from '../driving.js';
 import { routeFrame, routeHeading } from '../route.js';
 import { engineRpm, GEAR_SPEED_LIMITS, REDLINE_RPM } from '../transmission.js';
 import { mphToMetersPerSecond, speedInMph } from '../units.js';
@@ -209,6 +209,19 @@ test('the launch takes about three seconds, acceleration tapers, and speed caps 
   assert.equal(speedInMph(game.speed),150);
 });
 
+
+test('the unlocked speed cap lets the automatic use ninth gear up to 210 mph',()=>{
+  const game=new Drive(()=>.36);
+  game.traffic=[];
+  game.distance=STRAIGHT_SECTION;
+  game.topSpeed=UNLOCKED_SPEED;
+  const throttle={...straight,throttle:true};
+  for(let frame=0;frame<120*90 && game.speed<UNLOCKED_SPEED;frame++) game.step(1/120,throttle);
+  assert.equal(game.gear,9);
+  assert.equal(speedInMph(game.speed),210);
+  assert.equal(engineRpm(game.speed,game.gear,true,game.topSpeed),REDLINE_RPM);
+  assert.ok(engineRpm(mphToMetersPerSecond(180),9,true,game.topSpeed)<REDLINE_RPM);
+});
 test('manual gears have individual limits and downshifts cannot over-rev the engine',()=>{
   const game=new Drive();
   const throttle={...straight,throttle:true};
@@ -410,4 +423,17 @@ test('steering taps build up gradually through 80 mph',()=>{
   assert.ok(speeds[2]<speeds[5]*.8);
   assert.ok(speeds[3]<speeds[4]);
   assert.ok(Math.abs(speeds[4]-speeds[5])<.04);
+});
+
+test('resetting the speed cap mid-run eases the car back down to 150 mph',()=>{
+  const game=new Drive(()=>.36);
+  game.traffic=[];
+  game.distance=STRAIGHT_SECTION;
+  game.speed=UNLOCKED_SPEED;
+  const throttle={...straight,throttle:true};
+  game.step(1/120,throttle);
+  assert.ok(game.speed>MAX_SPEED);
+  for(let frame=0;frame<120*15;frame++) game.step(1/120,throttle);
+  assert.equal(game.speed,MAX_SPEED);
+  assert.equal(game.gear,8);
 });

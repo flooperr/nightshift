@@ -18,6 +18,7 @@ Use Node.js 20 or newer. From this directory, run `npm ci`, then `npm run dev`, 
 | Shift up | Left click or E |
 | Shift down | Right click or Q |
 | Toggle sound | M |
+| Toggle side mirrors | G |
 | Pause | Esc |
 
 Phones and tablets have on-screen driving controls. Tap Start Run to enable browser audio. The synthesized inline-six engine follows the RPM, throttle load, and gear changes. Traffic impacts and barrier scrapes use separate sound layers with impact intensity and stereo position.
@@ -53,7 +54,7 @@ Deploy the website ZIP to Netlify. Run the included Node.js room server on a hos
 
 ## Rendering and assets
 
-The primary renderer uses Three.js with WebGL 2, batched geometry, instancing, and adaptive internal resolution targeting 60 FPS. Browsers without WebGL 2 automatically get a projected Canvas 2D compatibility view. Both renderers use the same simulation and input. Frame rate depends on the browser and hardware.
+The primary renderer uses Three.js with WebGL 2, batched geometry, instancing, and adaptive supersampling targeting 60 FPS. Every graphics mode renders at least at native resolution. Performance and Ultra Low get their speed from simpler content instead: low-detail "-low" vehicle and cockpit models, a plain sky, and (in Ultra Low) fewer lights, effects and scenery. Browsers without WebGL 2 automatically get a projected Canvas 2D compatibility view. Both renderers use the same simulation and input. Frame rate depends on the browser and hardware.
 
 The seven original traffic models are in `art/`. Blender 4.3 generated the editable `.blend` files and the GLB exports using `art/build_cars.py`. Regenerate them with:
 
@@ -61,10 +62,11 @@ The seven original traffic models are in `art/`. Blender 4.3 generated the edita
 blender -b -t 2 -P art/build_cars.py
 ```
 
-The left-hand cockpit in `art/cockpit.blend` is inspired by the [Mercedes-AMG CLE 53 Coupé](https://media.mercedes-benz.com/en/article/32cdd73f-bd34-446c-ab21-3d8860b91b7b). It has a separate wheel pivot, a raised instrument cluster and a portrait display. Nightshift supplies its own live gauges and route display. The Canvas renderer draws a simplified version of the same layout. The cabin uses black upholstery and fixed cyan accent lighting. The closed roof and door frames surround three panes. Their refraction samples the live scene in WebGL, while the Canvas renderer uses a small clipped scene offset. The skyline and night sky are stylized as a futuristic city around the existing freeway route. To regenerate the Blender scene and game asset:
+The left-hand cockpit in `art/cockpit.blend` is a sporty-luxury coupe interior. It has a stitched leather dash with a carbon trim band, chrome edges and an ambient light line. Four round turbine vents have lit rings, and a light-switch panel sits left of the wheel. A floating widescreen driver display sits over the wheel. The portrait center touchscreen has a row of physical climate keys, a hazard button and a volume roller. The flat-bottom wheel has a nappa rim, microfiber grips, touch pads, two drive-mode dials and aluminum paddles. Nightshift supplies its own live gauges and navigation screen. At load time the game adds a clear-coated weave to the "Carbon fiber" material and a pebble grain to the leathers. It also lights the cabin with a warm dome light and cyan and violet ambient fills, matching the "Ambient light" and "Ambient accent" materials. The Canvas renderer draws a simplified version of the same layout. On High, the environment adds a distant city skyline with lit windows and rooftop beacons, a finer star field, lamp reflections and rain ripples on the wet road, light cones under the street lamps, heavier rain, and up to 1.5x supersampling. The closed roof and door frames surround three panes. Their refraction samples the live scene in WebGL, while the Canvas renderer uses a small clipped scene offset. The skyline and night sky are stylized as a futuristic city around the existing freeway route. To regenerate the Blender scene and game asset:
 
 ```sh
 blender -b -t 2 -P art/build_cockpit.py
+blender -b -t 2 -P art/build_cockpit.py -- --low
 ```
 
 Run `npm test` to check driving, near misses, damage, traffic lane changes, acceleration, the top-speed cap, and gear shifts. Run `node bundle.mjs` to regenerate the portable edition. Bundling uses esbuild 0.25.12 from npm or an executable specified in `ESBUILD_BINARY`.

@@ -1,6 +1,6 @@
 const defaults={
   volume:'100',
-  graphics:'balanced',
+  graphics:'high',
   motion:'full',
   mirrors:true,
   'hud-layout':'full',
@@ -54,6 +54,15 @@ export function connectSettings(dialog,prefs,apply) {
   });
   update();
   return {
+    // Change one setting from outside the dialog (e.g. a shortcut key),
+    // saving it and keeping the dialog's control in step.
+    set(name,value) {
+      const control=byName.get(name);
+      if(control.type==='checkbox') control.checked=Boolean(value);
+      else control.value=value;
+      prefs.set(name,String(read(control)));
+      update();
+    },
     open(trafficLocked) {
       const traffic=byName.get('traffic-density');
       traffic.disabled=Boolean(trafficLocked);

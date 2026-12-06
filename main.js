@@ -1,4 +1,4 @@
-import { Drive, clamp, ease, MAX_SPEED } from './driving.js';
+import { Drive, clamp, ease, MAX_SPEED, UNLOCKED_SPEED } from './driving.js';
 import { World } from './world.js';
 import { CompatibilityWorld } from './compatibility.js';
 import { RearMirror } from './rear-mirror.js';
@@ -26,7 +26,7 @@ mirrorFrames.forEach((frame,i)=>styleMirror(frame,i===1));
 let rearMirrors;
 const keys=new Set();
 const fingers=new Map();
-const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'balanced',motionScale:1,showMirrors:true};
+const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'high',motionScale:1,showMirrors:true};
 let cameraYaw=0;
 const hudFields=Object.fromEntries(['score','live-best','distance','speed','gear','combo']
   .map(id=>[id,$(id)]));
@@ -63,6 +63,45 @@ const online=new OnlineDrive({
 });
 const trafficSlider=$('traffic-density');
 const settingsDialog=$('settings');
+
+// Secret: press 0 and enter the code to raise the speed cap to 210 mph
+// (RESET_CODE puts it back to 150). It is saved, and applies to every run
+// except online rooms.
+const SPEED_CODE='1234', RESET_CODE='4321';
+const codeDialog=$('code-prompt');
+const codeInput=$('code-input');
+const codeMessage=$('code-message');
+let speedUnlocked=prefs.get('speed-unlock','off')==='on';
+function applySpeedCap() {
+  drive.topSpeed=speedUnlocked && drive.runMode!=='online' ? UNLOCKED_SPEED : MAX_SPEED;
+}
+function openCodePrompt() {
+  if(codeDialog.open || options.mode==='lobby' || options.mode==='loading') return;
+  if(options.mode==='playing') togglePause();
+  clearInputs();
+  codeInput.value='';
+  setText(codeMessage,speedUnlocked?'Speed cap is 210 MPH.':'');
+  codeDialog.showModal();
+  codeInput.focus();
+}
+$('code-form').addEventListener('submit',event=>{
+  event.preventDefault();
+  const code=codeInput.value.trim();
+  if(code===SPEED_CODE || code===RESET_CODE) {
+    speedUnlocked=code===SPEED_CODE;
+    prefs.set('speed-unlock',speedUnlocked?'on':'off');
+    applySpeedCap();
+    setText(codeMessage,!speedUnlocked ? 'Reset: speed cap back to 150 MPH.'
+      : drive.runMode==='online' ? 'Unlocked: 210 MPH in offline runs.' : 'Unlocked: speed cap raised to 210 MPH.');
+    codeMessage.classList.remove('wrong');
+    setTimeout(()=>codeDialog.close(),900);
+  } else {
+    setText(codeMessage,'Wrong code.');
+    codeMessage.classList.add('wrong');
+    codeInput.select();
+  }
+});
+$('code-cancel').addEventListener('click',()=>codeDialog.close());
 const settings=connectSettings(settingsDialog,prefs,values=>{
   audio.volume=Number(values.volume)/100;
   const graphicsChanged=options.graphics!==values.graphics;
@@ -189,6 +228,7 @@ function newRun(runMode=drive.runMode) {
   updateBest();
   const isOnline=runMode==='online';
   drive.reset(isOnline?0:Number(trafficSlider.value),runMode);
+  applySpeedCap();
   $('friends-hud').hidden=!isOnline;
   $('friends-distance').replaceChildren();
   $('room-limit').hidden=true;
@@ -214,7 +254,7 @@ function newRun(runMode=drive.runMode) {
   mode('playing');
   document.activeElement?.blur();
   audio.unlock();
-  updateHUD(engineRpm(drive.speed,drive.gear,false));
+  updateHUD(engineRpm(drive.speed,drive.gear,false,drive.topSpeed));
 }
 function goMenu() {
   online.close();
@@ -279,7 +319,8 @@ function updateHUD(rpm) {
   rpmMeter.setAttribute('aria-valuenow',String(rpm));
   rpmMeter.classList.toggle('at-redline',rpm===REDLINE_RPM);
   $('rpm-fill').style.width=`${rpm/TACH_MAX_RPM*100}%`;
-  const shiftAtRedline=!drive.automatic && rpm===REDLINE_RPM && GEAR_SPEED_LIMITS[drive.gear-1]<MAX_SPEED;
+  const shiftAtRedline=!drive.automatic && rpm===REDLINE_RPM && drive.gear<GEAR_SPEED_LIMITS.length
+    && GEAR_SPEED_LIMITS[drive.gear-1]<drive.topSpeed;
   const feedback=elapsed<shiftFeedbackUntil ? 'SLOW DOWN TO SHIFT' : shiftAtRedline ? 'SHIFT UP' : '';
   setText($('shift-feedback'),feedback);
   if(drive.cashRun) updateCashHUD();
@@ -308,7 +349,7 @@ function shiftGear(direction) {
   }
   if(drive.shift(direction)) shiftFeedbackUntil=0;
   else if(direction<0 && drive.gear>1) shiftFeedbackUntil=elapsed+1;
-  updateHUD(engineRpm(drive.speed,drive.gear,active('KeyW')||active('ArrowUp')));
+  updateHUD(engineRpm(drive.speed,drive.gear,active('KeyW')||active('ArrowUp'),drive.topSpeed));
 }
 function notice(event) {
   const target=$('notice');
@@ -369,7 +410,7 @@ function finish() {
 
 const driverKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space']);
 window.addEventListener('keydown',event=>{
-  if(event.metaKey||event.ctrlKey||event.altKey||settingsDialog.open) return;
+  if(event.metaKey||event.ctrlKey||event.altKey||settingsDialog.open||codeDialog.open) return;
   const key=event.code;
   if(options.mode==='lobby') {
     if(key==='Escape') {event.preventDefault();goMenu();}
@@ -384,6 +425,8 @@ window.addEventListener('keydown',event=>{
   if(key==='KeyQ') shiftGear(-1);
   if(key==='Escape') { event.preventDefault();togglePause(); }
   if(key==='KeyM') toggleAudio();
+  if(key==='KeyG') settings.set('mirrors',!options.showMirrors);
+  if(key==='Digit0'||key==='Numpad0') { event.preventDefault();openCodePrompt(); }
   if(key==='Enter' && options.mode==='menu' && document.activeElement?.tagName!=='BUTTON') newRun('casual');
 });
 window.addEventListener('pointerdown',event=>{
@@ -489,7 +532,7 @@ function frame(ms) {
     options.driveMotion=ease(options.driveMotion,motion*options.motionScale,5,dt);
     options.wheelAngle=ease(options.wheelAngle,-steer*.82,9,dt);
     if(drive.events.length) processEvents();
-    const rpm=engineRpm(drive.speed,drive.gear,throttle);
+    const rpm=engineRpm(drive.speed,drive.gear,throttle,drive.topSpeed);
     options.rpm=rpm;
     hudClock+=dt;
     if(connected) {
@@ -514,7 +557,7 @@ function frame(ms) {
     world.draw(viewDrive,menu && options.mode==='lobby' ? {...options,mode:'menu'} : options,dt,elapsed);
     if(world===compatibilityWorld && options.showMirrors && (playing || options.mode==='paused')) {
       rearMirrors??=mirrorFrames.map((canvas,i)=>new RearMirror(canvas,i===0?-1:1));
-      const mirrorRate=options.graphics==='ultra'?10:options.graphics==='performance'?20:30;
+      const mirrorRate=30;
       for(const mirror of rearMirrors) {
         mirror.quality=options.graphics;
         mirror.draw(drive,elapsed,options.snap,mirrorRate);
