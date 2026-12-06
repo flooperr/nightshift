@@ -55,7 +55,7 @@ def empty(name, position, parent=None):
 
 
 shell = empty('CabinShell', (0, 0, 0))
-wheel_base = empty('SteeringColumn', (-.213, -.448, -.98))
+wheel_base = empty('SteeringColumn', (-.243, -.520, -.98))
 wheel_base.rotation_euler.x = radians(-12)
 wheel = empty('SteeringWheel', (0, 0, 0), wheel_base)
 
@@ -284,20 +284,25 @@ box('Console center marker', (.437,-.797,-.762), (.010,.002,.002), thread, .0006
 console_screen = empty('ConsoleDisplay', (.437,-.571,-.829), shell)
 console_screen.rotation_euler.x = radians(-20)
 
-# Rounded, flat-bottom rim and the double side spokes, driven by a single pivot.
+# Extend the upper rim to frame the instrument display from the driver's seat.
+def wheel_height(angle):
+    height=sin(angle)
+    return .219*height+.03*max(0,height)
+
+
 rim = []
 for i in range(72):
     a = i*tau/72
-    x, y = .231*cos(a), .219*sin(a)
+    x, y = .231*cos(a), wheel_height(a)
     rim.append((x, max(y,-.176), .006+.022*sin(a)))
 pipe('Flat-bottom wheel rim', rim, .027, wheel_leather, wheel, closed=True, sides=4)
 for side in (-1, 1):
-    grip = [(side*.231*cos(a), .219*sin(a), .008+.022*sin(a))
+    grip = [(side*.231*cos(a), wheel_height(a), .008+.022*sin(a))
             for a in [radians(-37+i*3.1) for i in range(26)]]
     pipe('Microfiber wheel grip', grip, .0284, suede, wheel, sides=4)
     for n in range(19):
         a = radians(-34+n*4)
-        x, y = side*.218*cos(a), .207*sin(a)
+        x, y = side*.218*cos(a), wheel_height(a)*.945
         pipe('Wheel stitching', [(x,y,.030+.022*sin(a)),(x-side*.004,y+.006,.029+.022*sin(a))],
              .0012, thread, wheel, sides=0)
     pipe('Upper spoke', [(side*.056,.04,.015),(side*.139,.043,.012),(side*.209,.075,.01)],

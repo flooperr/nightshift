@@ -23,7 +23,7 @@ const preview=new Drive(()=>.37);
 const audio=new EngineAudio(prefs.get('sound','on')==='on');
 const mirrorFrames=[$('mirror-left'),$('mirror-right')];
 mirrorFrames.forEach((frame,i)=>styleMirror(frame,i===1));
-let mirrors=[];
+let rearMirrors;
 const keys=new Set();
 const fingers=new Map();
 const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'balanced',motionScale:1,showMirrors:true};
@@ -33,13 +33,15 @@ const hudFields=Object.fromEntries(['score','live-best','distance','speed','gear
 const rpmMeter=$('rpm-meter');
 const exitList=$('upcoming-exits');
 let firstListedExit;
-let world;
+let world,compatibilityWorld,webglWorld,webglLoading;
 let best=Math.max(0,Number(prefs.get('best','0'))||0);
 const savedBank=Number(prefs.get('cash-bank','0'));
 let bank=Number.isSafeInteger(savedBank)&&savedBank>0?savedBank:0;
 const dollars=value=>'$'+value.toLocaleString('en-US');
 let elapsed=0, last=0, hudClock=0, noticeTime=0, flash=0;
 let shiftFeedbackUntil=0;
+const fpsCounter=$('fps-counter');
+let fpsSince=0, fpsFrames=0;
 const start=$('start');
 const cashStart=$('cash-start');
 const hardStart=$('cash-hard-start');
@@ -63,12 +65,15 @@ const trafficSlider=$('traffic-density');
 const settingsDialog=$('settings');
 const settings=connectSettings(settingsDialog,prefs,values=>{
   audio.volume=Number(values.volume)/100;
+  const graphicsChanged=options.graphics!==values.graphics;
   options.graphics=values.graphics;
   options.motionScale=values.motion==='reduced' ? .22 : 1;
-  options.showMirrors=values.mirrors;
+  const ultra=values.graphics==='ultra';
+  options.showMirrors=values.mirrors && !ultra;
+  $('settings-mirrors').disabled=ultra;
   document.body.dataset.hud=values['hud-layout'];
-  for(const canvas of mirrorFrames) canvas.parentElement.hidden=!values.mirrors;
-  world?.setQuality(values.graphics);
+  for(const canvas of mirrorFrames) canvas.parentElement.hidden=!options.showMirrors;
+  if(world && graphicsChanged) selectRenderer();
   options.snap=true;
 });
 function openSettings() {
@@ -103,6 +108,9 @@ function mode(state) {
   $('results').hidden=state!=='results';
   $('online-screen').hidden=state!=='lobby';
   $('pause').setAttribute('aria-label',state==='paused'?'Resume':'Pause');
+  fpsCounter.hidden=state!=='playing';
+  fpsSince=fpsFrames=0;
+  setText(fpsCounter,'— FPS');
   if(state!=='playing') audio.mute();
 }
 function clearInputs() {
@@ -453,6 +461,17 @@ function frame(ms) {
   const dt=last?clamp((ms-last)/1000,.001,.075):1/60;
   last=ms;
   const playing=options.mode==='playing';
+  if(playing && !document.hidden) {
+    if(!fpsSince) fpsSince=ms;
+    else {
+      fpsFrames++;
+      if(ms-fpsSince>=600) {
+        setText(fpsCounter,Math.round(fpsFrames*1000/(ms-fpsSince))+' FPS');
+        fpsSince=ms;
+        fpsFrames=0;
+      }
+    }
+  }
   const menu=options.mode==='menu' || options.mode==='lobby';
   const connected=drive.runMode==='online' && (playing || options.mode==='paused') && online.room?.started;
   if(playing || menu || connected) elapsed+=dt;
@@ -487,30 +506,66 @@ function frame(ms) {
     if(playing) audio.update({rpm,gear:drive.gear,speed:drive.speed,throttle,brake});
     if(drive.end) finish();
   }
-  if(menu || playing || connected || options.snap) {
+  const animateMenu=menu && options.graphics!=='ultra';
+  if(animateMenu || playing || connected || options.snap) {
     const viewDrive=menu ? preview : drive;
     const roadYaw=routeHeading(viewDrive.distance);
     const targetYaw=cockpitAim(roadYaw,viewDrive.heading*options.motionScale);
     cameraYaw=options.snap ? targetYaw : followCockpitYaw(cameraYaw,targetYaw,dt);
     if(options.mode!=='paused' || options.snap || connected) options.viewHeading=cameraYaw-roadYaw;
     world.draw(viewDrive,menu && options.mode==='lobby' ? {...options,mode:'menu'} : options,dt,elapsed);
-    if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
-      for(const mirror of mirrors) mirror.draw(drive,elapsed,options.snap,options.graphics==='performance'?20:30);
+    if(world===compatibilityWorld && options.showMirrors && (playing || options.mode==='paused')) {
+      rearMirrors??=mirrorFrames.map((canvas,i)=>new RearMirror(canvas,i===0?-1:1));
+      for(const mirror of rearMirrors) mirror.draw(drive,elapsed,options.snap,options.graphics==='performance'?20:30);
     }
     options.snap=false;
   }
   requestAnimationFrame(frame);
 }
 
-async function boot() {
+function activateRenderer(renderer,kind) {
+  world=renderer;
+  $('world').hidden=kind!=='webgl';
+  $('world-2d').hidden=kind==='webgl';
+  document.body.dataset.renderer=kind;
+  world.setQuality(options.graphics);
+  world.resize();
+  options.snap=true;
+}
+
+async function loadWebGLRenderer() {
   try {
     const canvas=$('world');
     const context=canvas.getContext('webgl2',{antialias:false,powerPreference:'high-performance'});
-    world=context ? new World(canvas,context,mirrorFrames) : new CompatibilityWorld(canvas);
-    if(!context) mirrors=mirrorFrames.map((frame,i)=>new RearMirror(frame,i===0?-1:1));
-    document.body.dataset.renderer=context?'webgl':'compatibility';
-    await world.populate();
-    world.setQuality(options.graphics);
+    if(!context) return null;
+    const renderer=new World(canvas,context,mirrorFrames);
+    await renderer.populate();
+    return renderer;
+  } catch(error) {
+    console.warn('Using the compatibility renderer.',error);
+    return null;
+  }
+}
+
+async function selectRenderer() {
+  compatibilityWorld??=new CompatibilityWorld($('world-2d'));
+  if(options.graphics==='ultra') {
+    activateRenderer(compatibilityWorld,'ultra');
+    return;
+  }
+  if(webglWorld) {
+    activateRenderer(webglWorld,'webgl');
+    return;
+  }
+  activateRenderer(compatibilityWorld,'compatibility');
+  webglLoading??=loadWebGLRenderer();
+  webglWorld=await webglLoading;
+  if(webglWorld && options.graphics!=='ultra') activateRenderer(webglWorld,'webgl');
+}
+
+async function boot() {
+  try {
+    await selectRenderer();
     renderPrefs();
     updateBest();
     $('settings-open').disabled=false;
@@ -524,7 +579,7 @@ async function boot() {
     console.error(error);
     start.textContent='GARAGE UNAVAILABLE';
     const message=$('loading-error');
-    message.textContent='Open the game through its local server in a browser with WebGL 2 enabled.';
+    message.textContent='Open Nightshift in a browser that supports Canvas 2D or WebGL 2.';
     message.hidden=false;
   }
 }

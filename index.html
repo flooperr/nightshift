@@ -9,12 +9,14 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body data-mode="loading">
-  <canvas id="world" aria-label="3D highway"></canvas>
+  <canvas id="world" aria-label="Highway"></canvas>
+  <canvas id="world-2d" aria-label="Highway" hidden></canvas>
   <div class="vignette" aria-hidden="true"></div>
   <div id="impact" aria-hidden="true"></div>
   <header class="top">
     <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>NIGHTSHIFT</div>
     <div class="top-actions">
+      <span id="fps-counter" class="fps-counter" hidden>— FPS</span>
       <button id="sound" type="button" title="Toggle audio (M)" aria-pressed="true">SOUND <span>ON</span></button>
       <button id="settings-open" type="button" disabled>SETTINGS</button>
       <button id="pause" type="button" title="Pause (Esc)" aria-label="Pause"><b aria-hidden="true"></b></button>
@@ -170,11 +172,12 @@
         <div class="settings-row">
           <label for="settings-graphics">Graphics</label>
           <select id="settings-graphics" name="graphics" aria-describedby="graphics-help">
+            <option value="ultra">Ultra Low</option>
             <option value="performance">Performance</option>
             <option value="balanced" selected>Balanced</option>
             <option value="high">High</option>
           </select>
-          <small id="graphics-help">Performance lowers resolution and simplifies glass effects.</small>
+          <small id="graphics-help">Ultra Low uses simple 2D graphics and turns off the mirrors.</small>
         </div>
         <div class="settings-row">
           <label for="settings-motion">Camera motion</label>
@@ -193,7 +196,7 @@
         </div>
         <div class="settings-row">
           <label for="settings-mirrors">Side mirrors</label>
-          <input id="settings-mirrors" name="mirrors" type="checkbox" checked>
+          <input id="settings-mirrors" name="mirrors" type="checkbox" checked aria-describedby="graphics-help">
         </div>
       </fieldset>
       <fieldset>

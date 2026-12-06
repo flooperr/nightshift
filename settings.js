@@ -44,7 +44,7 @@ export function connectSettings(dialog,prefs,apply) {
   });
   dialog.querySelector('#settings-reset').addEventListener('click',()=>{
     for(const control of controls) {
-      if(control.disabled) continue;
+      if(control.disabled && control.name==='traffic-density') continue;
       const value=defaults[control.name];
       if(control.type==='checkbox') control.checked=value;
       else control.value=value;
