@@ -34,10 +34,10 @@ export class CompatibilityWorld {
   }
 
   resize() {
-    const limit={ultra:.68,performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
+    const limit={performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
     this.w=this.canvas.clientWidth||innerWidth;
     this.h=this.canvas.clientHeight||innerHeight;
-    const dpr=Math.min(devicePixelRatio,limit,this.quality==='ultra'?520/this.h:Infinity);
+    const dpr=this.quality==='ultra'?devicePixelRatio:Math.min(devicePixelRatio,limit);
     this.canvas.width=Math.round(this.w*dpr);
     this.canvas.height=Math.round(this.h*dpr);
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -362,6 +362,7 @@ export class CompatibilityWorld {
     const c=this.ctx;
     const {deck,roof,width:modelW,length,back,roofBack,roofFront,glassFront,lamps}=TRAFFIC_MODELS[kind];
     const tallLamps=lamps==='upright';
+    const simple=this.quality==='ultra';
     const rearFace=-length+.04;
     const frontFace=length-.08;
     const steer=clamp(vx*.014,-.25,.25);
@@ -417,7 +418,7 @@ export class CompatibilityWorld {
     if(lamps==='bar') panel([[-.76,deck-.11,rearFace-.02],[.76,deck-.11,rearFace-.02],
       [.76,deck-.078,rearFace-.02],[-.76,deck-.078,rearFace-.02]],'#ff6172');
     panel([[-.70,.32,rearFace-.015],[.70,.32,rearFace-.015],[.69,deck-.16,rearFace-.015],[-.69,deck-.16,rearFace-.015]],'#101722');
-    panel([[-.16,deck-.24,rearFace-.025],[.16,deck-.24,rearFace-.025],[.16,deck-.14,rearFace-.025],[-.16,deck-.14,rearFace-.025]],'#a8aeb2');
+    if(!simple) panel([[-.16,deck-.24,rearFace-.025],[.16,deck-.24,rearFace-.025],[.16,deck-.14,rearFace-.025],[-.16,deck-.14,rearFace-.025]],'#a8aeb2');
     for(const s of [-1,1]){
       const light=point(s*(tallLamps?.77:.63),deck-.13,rearFace-.035);
       this.glow(light[0],light[1],k*(braking?.63:.42)*(sharp?.65:1),braking?'#ff5364ee':'#ff325fa3',.65);
@@ -426,7 +427,7 @@ export class CompatibilityWorld {
       const lower=deck-(tallLamps?.36:.16);
       panel([[s*inside,lower,zLamp],[s*outside,lower+.01,zLamp],
         [s*outside,deck-.08,zLamp],[s*inside,deck-.09,zLamp]],braking?'#ff7b85':'#ff3e62');
-      panel([[s*(inside+.02),deck-.119,zLamp-.004],[s*(outside-.02),deck-.119,zLamp-.004],
+      if(!simple) panel([[s*(inside+.02),deck-.119,zLamp-.004],[s*(outside-.02),deck-.119,zLamp-.004],
         [s*(outside-.02),deck-.094,zLamp-.004],[s*(inside+.02),deck-.094,zLamp-.004]],'#ffd1d5');
     }
     if(blinker) {
@@ -435,7 +436,7 @@ export class CompatibilityWorld {
       c.fillStyle='#ffc45a';
       c.fillRect(light[0]-Math.max(1,k*.12),light[1],Math.max(2,k*.24),Math.max(2,k*.08));
     }
-    if(kind===0){
+    if(kind===0 && !simple){
       for(const s of [-1,1]) panel([[s*.47,deck-.01,-1.82],[s*.57,deck-.01,-1.82],
         [s*.56,deck+.21,-1.76],[s*.47,deck+.21,-1.76]],'#24313f');
       panel([[-.86,deck+.21,-1.93],[.86,deck+.21,-1.93],[.86,deck+.24,-1.69],[-.86,deck+.24,-1.69]],'#657d95');
