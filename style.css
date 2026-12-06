@@ -250,3 +250,10 @@ body[data-graphics="ultra"] #code-prompt::backdrop{backdrop-filter:none}
 #code-message.wrong{color:#ff6b7a}
 .code-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .code-actions button{margin:0;width:100%;min-height:40px;border-radius:6px}
+/* Mountain mode */
+.mountain-button{background:#1b3324;color:#d4f5c8;border-color:#8fd77a}
+.mountain-button:hover:not(:disabled){background:#d4f5c8;border-color:#d4f5c8}
+.manual-button{background:#2c2a14;color:#f3eab8;border-color:#d8c76a}
+.manual-button:hover:not(:disabled){background:#f3eab8;border-color:#f3eab8}
+body[data-run="mountain"] .combo-panel{display:none}
+body[data-run="mountain"] #upcoming-exits{display:none}

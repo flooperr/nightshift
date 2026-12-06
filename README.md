@@ -81,3 +81,11 @@ Follow a blue **Cash Out** sign, steer through the opening on the right, and dri
 
 
 **Cash Run** locks traffic density at 75%. **Hard Cash Run** locks density at 95%, requires manual shifting from the start, and pays $2,000 per completed mile from mile 2. Both modes use the same bank balance. Press E to shift up or Q to shift down, or use the mouse or touch shift controls shown in the game.
+
+## Mountain Run
+
+Choose **Mountain Run** for a timed stage on a fictional two-lane canyon road: 3.6 miles of sweepers, tight corners and hairpins, with no traffic. Choose **Mountain Manual** to drive the same stage with manual gears only. Each version keeps its own best time.
+
+The car has pure grip. It goes exactly where you steer, and the tires hold about 2 g, so the tightest line you can take widens with speed. Hairpins allow just over 50 mph. Yellow warning signs before each tight corner post an advisory speed, and chevron boards mark the outside of the sharpest bends. The view stays locked to the car, so the road swings across the windshield as you turn. Guardrails and the rock cut slow you down.
+
+The canyon has a rock cut, guardrails with reflectors, pines and boulders, lit cabins on the hillside, and a valley with town lights, drifting mist and a moonlit lake. Snow-capped ridgelines with blinking radio masts line the horizon. Mountain Run needs the WebGL renderer.

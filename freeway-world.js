@@ -62,7 +62,7 @@ export class FreewayScenery {
         const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color,side:T.DoubleSide}));
         mesh.frustumCulled=false;
         scene.add(mesh);
-        this.barriers.push({side,top,geometry});
+        this.barriers.push({side,top,geometry,mesh});
       }
     }
     const material=new T.ShaderMaterial({
@@ -86,6 +86,17 @@ export class FreewayScenery {
     this.branch.frustumCulled=false;
     this.branch.visible=false;
     scene.add(this.branch);
+  }
+
+  setVisible(visible) {
+    for(const {mesh} of this.barriers) mesh.visible=visible;
+    if(visible) return;
+    this.branch.visible=false;
+    for(const object of this.signs.values()) {
+      this.scene.remove(object);
+      disposeSign(object);
+    }
+    this.signs.clear();
   }
 
   update(frame,distance,ramps=[]) {

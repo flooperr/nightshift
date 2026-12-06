@@ -32,6 +32,8 @@
         <button id="cash-start" class="primary cash-button" type="button" disabled><span>CASH RUN<small>$1,000 / MI · 75% TRAFFIC</small></span></button>
         <button id="online-start" class="primary online-button" type="button" disabled><span>DRIVE WITH FRIENDS<small>PRIVATE ROOMS · 2–4 DRIVERS</small></span></button>
         <button id="cash-hard-start" class="primary cash-button hard-button" type="button" disabled><span>HARD CASH RUN<small>$2,000 / MI · 95% TRAFFIC · MANUAL</small></span></button>
+        <button id="mountain-start" class="primary mountain-button" type="button" disabled><span>MOUNTAIN RUN<small>CANYON STAGE · AUTOMATIC</small></span></button>
+        <button id="mountain-manual-start" class="primary mountain-button manual-button" type="button" disabled><span>MOUNTAIN MANUAL<small>CANYON STAGE · FULL MANUAL</small></span></button>
       </div>
       <p class="cash-instructions">Cash runs pay from mile 2. Reach a payout ramp before your tenth hit.</p>
       <p id="loading-error" role="alert" hidden></p>
@@ -56,7 +58,7 @@
     <div class="mirror mirror-left"><canvas id="mirror-left" width="360" height="148" role="img" aria-label="Left rear-view mirror"></canvas></div>
     <div class="mirror mirror-right"><canvas id="mirror-right" width="360" height="148" role="img" aria-label="Right rear-view mirror"></canvas></div>
     <div class="score-panel" id="casual-score">
-      <span class="label">RUN SCORE</span>
+      <span class="label" id="score-label">RUN SCORE</span>
       <strong id="score">000000</strong>
       <div class="label record">BEST <b id="live-best">000000</b></div>
     </div>
@@ -146,7 +148,7 @@
     <div class="dialog">
       <div class="eyebrow"><span></span> RUN COMPLETE</div>
       <h2 id="result-title">ROUTE COMPLETE</h2>
-      <dl><div id="result-score-row"><dt>RUN SCORE</dt><dd id="result-score">0</dd></div><div><dt>DISTANCE</dt><dd id="result-distance">0.00 MI</dd></div>
+      <dl><div id="result-score-row"><dt id="result-score-label">RUN SCORE</dt><dd id="result-score">0</dd></div><div><dt>DISTANCE</dt><dd id="result-distance">0.00 MI</dd></div>
         <div id="result-payout-row" hidden><dt>PAYOUT</dt><dd id="result-payout">$0</dd></div>
         <div id="result-bank-row" hidden><dt>BANKED TOTAL</dt><dd id="result-bank">$0</dd></div></dl>
       <button class="primary" id="retry" type="button">DRIVE AGAIN <i aria-hidden="true"></i></button>

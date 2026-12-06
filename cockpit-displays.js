@@ -1,4 +1,4 @@
-import { currentHighway, remainingDistance, routeFrame, ROUTE_EXITS } from './route.js';
+import { currentHighway, remainingDistance, routeFrame, ROUTE_EXITS, ROUTE_LENGTH } from './route.js';
 import { REDLINE_RPM, TACH_MAX_RPM } from './transmission.js';
 import { distanceInMiles, speedInMph } from './units.js';
 
@@ -44,11 +44,13 @@ export function createCockpitDisplays(accent='#77dfff') {
       const distance=distanceInMiles(drive.distance);
       while(lastExitIndex>0 && ROUTE_EXITS[lastExitIndex-1].distance>drive.distance) lastExitIndex--;
       while(lastExitIndex<ROUTE_EXITS.length && ROUTE_EXITS[lastExitIndex].distance<=drive.distance) lastExitIndex++;
-      const next=ROUTE_EXITS[lastExitIndex];
+      const mountain=drive.runMode==='mountain';
+      const next=mountain ? {label:'FINISH',name:'Canyon summit',distance:ROUTE_LENGTH} : ROUTE_EXITS[lastExitIndex];
+      const title=mountain ? 'CANYON ROAD' : currentHighway(drive.distance);
       const toExit=next ? remainingDistance(next.distance-drive.distance) : '';
       const scale=SPEED_SCALES[speedInMph(drive.topSpeed??0)>160?1:0];
       const clusterKey=[speed,drive.gear,tach,distance,drive.automatic,toExit,scale.max].join('/');
-      const consoleKey=[Math.floor(drive.distance/12),currentHighway(drive.distance),lastExitIndex].join('/');
+      const consoleKey=[Math.floor(drive.distance/(mountain?4:12)),title,mountain?'':lastExitIndex].join('/');
       const clusterChanged=clusterKey!==previousCluster;
       const consoleChanged=consoleKey!==previousConsole;
       if(clusterChanged) {
@@ -56,7 +58,7 @@ export function createCockpitDisplays(accent='#77dfff') {
         previousCluster=clusterKey;
       }
       if(consoleChanged) {
-        drawConsole(console,accent,drive.distance,next);
+        drawConsole(console,accent,drive.distance,next,title,mountain);
         previousConsole=consoleKey;
       }
       return {clusterChanged,consoleChanged};
@@ -124,7 +126,7 @@ function drawCluster(ctx,accent,speed,gear,rpm,distance,automatic,exit,toExit,sc
   text(ctx,String(gear),256,78,58,white,'center',800,DISPLAY);
   text(ctx,automatic?'D  AUTO':'M  MANUAL',256,110,12,accent,'center',600);
   if(exit) {
-    text(ctx,exit.number?'EXIT '+exit.number:'NEXT EXIT',256,136,11,muted,'center',500);
+    text(ctx,exit.label??(exit.number?'EXIT '+exit.number:'NEXT EXIT'),256,136,11,muted,'center',500);
     text(ctx,toExit,256,154,15,white,'center',700);
   }
   text(ctx,distance+' mi',256,200,11,muted,'center',500);
@@ -140,7 +142,7 @@ function wrap(ctx,value,maxWidth) {
   return lines.slice(0,2);
 }
 
-function drawConsole(ctx,accent,distance,exit) {
+function drawConsole(ctx,accent,distance,exit,title=currentHighway(distance),trueMap=false) {
   ctx.fillStyle=ink;
   ctx.fillRect(0,0,320,460);
 
@@ -160,8 +162,10 @@ function drawConsole(ctx,accent,distance,exit) {
   ctx.stroke();
   ctx.beginPath();
   for(let d=-120;d<=900;d+=20) {
-    const x=160+route.point(0,d).x*.9;
-    const y=330-d*.33;
+    // Tight mountain roads use a true-shape map; the freeway map is stretched.
+    const point=route.point(0,d*(trueMap?.45:1));
+    const x=160+point.x*(trueMap?.75:.9);
+    const y=trueMap ? 330+point.z*.75 : 330-d*.33;
     if(d===-120) ctx.moveTo(x,y);
     else ctx.lineTo(x,y);
   }
@@ -183,9 +187,9 @@ function drawConsole(ctx,accent,distance,exit) {
 
   // Next-exit card.
   card(ctx,14,14,292,112,16,'#0d1620ee');
-  text(ctx,currentHighway(distance),30,44,18,white,'left',700);
+  text(ctx,title,30,44,18,white,'left',700);
   if(exit) {
-    text(ctx,exit.number?'EXIT '+exit.number:'NEXT EXIT',30,70,13,accent,'left',600);
+    text(ctx,exit.label??(exit.number?'EXIT '+exit.number:'NEXT EXIT'),30,70,13,accent,'left',600);
     text(ctx,remainingDistance(exit.distance-distance),290,70,13,muted,'right',500);
     ctx.font='700 19px '+FONT;
     wrap(ctx,exit.name,260).forEach((row,i)=>text(ctx,row,30,96+i*22,19,white,'left',700,FONT,260));

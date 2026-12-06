@@ -7,7 +7,7 @@ import { EngineAudio } from './audio.js';
 import { engineRpm, GEAR_SPEED_LIMITS, REDLINE_RPM, TACH_MAX_RPM } from './transmission.js';
 import { distanceInMiles, speedInMph } from './units.js';
 import { CASH_RAMPS, COLLISION_LIMIT } from './cash-run.js';
-import { currentHighway, upcomingExits, remainingDistance, routeHeading } from './route.js';
+import { currentHighway, upcomingExits, remainingDistance, routeHeading, setTrack } from './route.js';
 import { cockpitAim, followCockpitYaw } from './cockpit-camera.js';
 import { OnlineDrive } from './online.js';
 import { connectSettings } from './settings.js';
@@ -38,6 +38,10 @@ let best=Math.max(0,Number(prefs.get('best','0'))||0);
 const savedBank=Number(prefs.get('cash-bank','0'));
 let bank=Number.isSafeInteger(savedBank)&&savedBank>0?savedBank:0;
 const dollars=value=>'$'+value.toLocaleString('en-US');
+const stageTime=seconds=>{
+  const hundredths=Math.floor(seconds*100);
+  return Math.floor(hundredths/6000)+':'+String(Math.floor(hundredths/100)%60).padStart(2,'0')+'.'+String(hundredths%100).padStart(2,'0');
+};
 let elapsed=0, last=0, hudClock=0, noticeTime=0, flash=0;
 let shiftFeedbackUntil=0;
 const fpsCounter=$('fps-counter');
@@ -45,6 +49,12 @@ let fpsSince=0, fpsFrames=0;
 const start=$('start');
 const cashStart=$('cash-start');
 const hardStart=$('cash-hard-start');
+const mountainStart=$('mountain-start');
+const mountainManualStart=$('mountain-manual-start');
+// Automatic and full-manual stage times are kept separately.
+const mountainPref=manual=>manual?'mountain-manual-best':'mountain-best';
+const mountainBests={auto:Number(prefs.get(mountainPref(false),'0'))||0,manual:Number(prefs.get(mountainPref(true),'0'))||0};
+const mountainBestFor=manual=>mountainBests[manual?'manual':'auto'];
 const onlineStart=$('online-start');
 const roomServer=$('room-server');
 const driverName=$('driver-name');
@@ -224,10 +234,13 @@ function showFriends(data) {
   }
   $('room-limit').hidden=!data.limited;
 }
-function newRun(runMode=drive.runMode) {
+function newRun(runMode=drive.runMode,manual=runMode===drive.runMode && drive.manualOnly) {
   updateBest();
   const isOnline=runMode==='online';
-  drive.reset(isOnline?0:Number(trafficSlider.value),runMode);
+  const isMountain=runMode==='mountain';
+  setTrack(isMountain?'mountain':'freeway');
+  firstListedExit=undefined;
+  drive.reset(isOnline?0:Number(trafficSlider.value),runMode,{manual});
   applySpeedCap();
   $('friends-hud').hidden=!isOnline;
   $('friends-distance').replaceChildren();
@@ -239,7 +252,9 @@ function newRun(runMode=drive.runMode) {
   document.body.dataset.run=runMode;
   $('cash-hud').hidden=!drive.cashRun;
   $('casual-score').hidden=drive.cashRun || isOnline;
-  $('locked-traffic').hidden=!drive.cashRun;
+  $('locked-traffic').hidden=!drive.cashRun && !isMountain;
+  if(isMountain) setText($('locked-traffic'),'No traffic on the canyon stage'+(drive.manualOnly?' · Manual gears only':''));
+  setText($('score-label'),isMountain?'STAGE TIME':'RUN SCORE');
   if(drive.cashRun) setText($('locked-traffic'),
     drive.trafficDensity+'% traffic locked'+(drive.cashRules.manual?' · Manual gears only':''));
   clearInputs();
@@ -258,6 +273,7 @@ function newRun(runMode=drive.runMode) {
 }
 function goMenu() {
   online.close();
+  setTrack('freeway');
   updateBest();
   clearInputs();
   $('impact').style.opacity='0';
@@ -288,8 +304,9 @@ function toggleAudio() {
 }
 
 function updateHUD(rpm) {
-  const exits=upcomingExits(drive.distance);
-  setText($('current-highway'),currentHighway(drive.distance));
+  const exits=drive.mountain ? [] : upcomingExits(drive.distance);
+  setText($('current-highway'),drive.mountain ? 'CANYON ROAD' : currentHighway(drive.distance));
+  setText($('exits-heading'),drive.mountain ? 'Mountain stage' : 'Upcoming exits');
   const first=exits[0]??null;
   if(first!==firstListedExit) {
     firstListedExit=first;
@@ -303,7 +320,7 @@ function updateHUD(rpm) {
       row.append(number,name,document.createElement('span'));
       return row;
     }));
-    $('route-complete').hidden=exits.length>0;
+    $('route-complete').hidden=exits.length>0 || drive.mountain;
   }
   exits.forEach((exit,i)=>setText(exitList.children[i].lastElementChild,remainingDistance(exit.distance-drive.distance)));
   const values={
@@ -312,6 +329,11 @@ function updateHUD(rpm) {
     speed:String(speedInMph(drive.speed)),gear:String(drive.gear),
     combo:'×'+Math.min(drive.combo,8)
   };
+  if(drive.mountain) {
+    values.score=stageTime(drive.runTime);
+    const record=mountainBestFor(drive.manualOnly);
+    values['live-best']=record?stageTime(record):'—';
+  }
   for(const [key,value] of Object.entries(values)) setText(hudFields[key],value);
   $('gear').setAttribute('aria-label',`Gear ${drive.gear}`);
   setText($('shift-mode'),drive.automatic?'AUTO':'MANUAL');
@@ -392,6 +414,13 @@ function finish() {
     updateCashHUD();
   }
   const isOnline=drive.runMode==='online';
+  const stageDone=drive.mountain && drive.end==='STAGE COMPLETE';
+  const record=mountainBestFor(drive.manualOnly);
+  const newRecord=stageDone && (!record || drive.runTime<record);
+  if(newRecord) {
+    mountainBests[drive.manualOnly?'manual':'auto']=drive.runTime;
+    prefs.set(mountainPref(drive.manualOnly),String(drive.runTime));
+  }
   $('result-score-row').hidden=isOnline;
   $('retry').hidden=isOnline;
   setText($('back'),isOnline?'LEAVE ROOM':'MAIN MENU');
@@ -400,7 +429,8 @@ function finish() {
   setText($('result-payout'),dollars(drive.payout));
   setText($('result-bank'),dollars(bank));
   setText($('result-title'),drive.end);
-  setText($('result-score'),drive.score.toLocaleString());
+  setText($('result-score-label'),drive.mountain?(newRecord?'NEW BEST TIME':'STAGE TIME'):'RUN SCORE');
+  setText($('result-score'),drive.mountain?stageTime(drive.runTime):drive.score.toLocaleString());
   setText($('result-distance'),distanceInMiles(drive.distance)+' MI');
   $('impact').style.opacity='0';
   clearInputs();
@@ -464,6 +494,8 @@ for(const button of $('touch').querySelectorAll('[data-shift]')) {
 start.addEventListener('click',()=>newRun('casual'));
 cashStart.addEventListener('click',()=>newRun('cash'));
 hardStart.addEventListener('click',()=>newRun('cash-hard'));
+mountainStart.addEventListener('click',()=>newRun('mountain',false));
+mountainManualStart.addEventListener('click',()=>newRun('mountain',true));
 onlineStart.addEventListener('click',openOnline);
 $('create-room').addEventListener('click',()=>enterRoom('create'));
 $('room-form').addEventListener('submit',event=>{
@@ -530,7 +562,8 @@ function frame(ms) {
     }
     const motion=clamp(drive.acceleration/(drive.acceleration<0?20:12),-1,1);
     options.driveMotion=ease(options.driveMotion,motion*options.motionScale,5,dt);
-    options.wheelAngle=ease(options.wheelAngle,-steer*.82,9,dt);
+    // Hairpins need far more lock than freeway lane changes.
+    options.wheelAngle=drive.mountain ? -drive.wheel*2.4 : ease(options.wheelAngle,-steer*.82,9,dt);
     if(drive.events.length) processEvents();
     const rpm=engineRpm(drive.speed,drive.gear,throttle,drive.topSpeed);
     options.rpm=rpm;
@@ -551,8 +584,10 @@ function frame(ms) {
   if(animateMenu || playing || connected || options.snap) {
     const viewDrive=menu ? preview : drive;
     const roadYaw=routeHeading(viewDrive.distance);
-    const targetYaw=cockpitAim(roadYaw,viewDrive.heading*options.motionScale);
-    cameraYaw=options.snap ? targetYaw : followCockpitYaw(cameraYaw,targetYaw,dt);
+    // On the mountain stage the view is locked to the car, as in a real cabin.
+    const lockedView=viewDrive.mountain && !menu;
+    const targetYaw=lockedView ? roadYaw+viewDrive.heading : cockpitAim(roadYaw,viewDrive.heading*options.motionScale);
+    cameraYaw=options.snap || lockedView ? targetYaw : followCockpitYaw(cameraYaw,targetYaw,dt);
     if(options.mode!=='paused' || options.snap || connected) options.viewHeading=cameraYaw-roadYaw;
     world.draw(viewDrive,menu && options.mode==='lobby' ? {...options,mode:'menu'} : options,dt,elapsed);
     if(world===compatibilityWorld && options.showMirrors && (playing || options.mode==='paused')) {
@@ -615,6 +650,10 @@ async function boot() {
     cashStart.disabled=false;
     hardStart.disabled=false;
     onlineStart.disabled=false;
+    for(const button of [mountainStart,mountainManualStart]) {
+      button.disabled=world!==webglWorld;
+      if(button.disabled) button.title='Mountain mode needs WebGL 2.';
+    }
     mode('menu');
     requestAnimationFrame(frame);
   } catch (error) {

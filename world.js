@@ -10,6 +10,7 @@ import { routeFrame } from './route.js';
 import { FreewayScenery, moveRoad } from './freeway-world.js';
 import { cashRampsNear, freewayPoleX } from './cash-run.js';
 import { CashScenery } from './cash-scenery.js';
+import { MountainScenery } from './mountain-world.js';
 
 const COCKPIT_LAYER = 2;
 
@@ -82,7 +83,7 @@ function makeBeam() {
 function backdrop() {
   const mat = new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false, fog:false,
-    uniforms:{skyTime:{value:0},detail:{value:1}},
+    uniforms:{skyTime:{value:0},detail:{value:1},mountains:{value:0}},
     vertexShader:`
       varying vec3 direction;
       void main(){
@@ -93,7 +94,7 @@ function backdrop() {
     `,
     fragmentShader:`
       varying vec3 direction;
-      uniform float skyTime,detail;
+      uniform float skyTime,detail,mountains;
       float rand(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float skyNoise(vec2 p){
         vec2 cell=floor(p);
@@ -145,7 +146,7 @@ function backdrop() {
           color+=vec3(.55,.62,.80)*step(.991,rand(floor(tiny)))
             *(1.-smoothstep(.05,.22,length(fract(tiny)-.5)))*twinkle*smoothstep(.06,.3,y)*.7;
           color+=vec3(.105,.062,.13)*exp(-y*26.)*.55;
-          for(int layer=0;layer<2;layer++){
+          if(mountains<.5) for(int layer=0;layer<2;layer++){
             float l=float(layer);
             float width=90.+l*70.;
             float col=floor(az*width+l*31.);
@@ -202,6 +203,32 @@ function backdrop() {
           float head=exp(-length(delta*vec2(1.,1.5))*380.);
           float trail=exp(-abs(dy+.080*dx)*620.)*exp(min(0.,dx)*58.)*step(dx,0.)*step(-.105,dx);
           color+=mix(vec3(.38,.69,1.),vec3(.72,.33,.83),f)*pulse*(head*.92+trail*.50);
+        }
+        if(mountains>.5){
+          // Mountain stage: two layers of ridgelines against the night sky.
+          vec2 around=vec2(cos(az),sin(az));
+          float farRidge=.028+.05*skyNoise(around*2.6+3.)+.022*skyNoise(around*9.+11.)+.007*skyNoise(around*31.);
+          float nearRidge=.012+.07*skyNoise(around*1.7+21.)+.03*skyNoise(around*6.3+5.)+.01*skyNoise(around*24.+2.);
+          // Moonlit snow on the higher peaks, streaked by gullies.
+          float gullies=.55+.45*skyNoise(vec2(az*60.,ray.y*90.));
+          float farSnow=smoothstep(.068,.088,farRidge)*step(farRidge-(farRidge-.062)*.7,ray.y)*gullies;
+          vec3 farColor=mix(mix(vec3(.060,.064,.105),color,.38),vec3(.24,.27,.36),farSnow*.8);
+          color=mix(color,farColor,1.-smoothstep(farRidge-.003,farRidge+.003,ray.y));
+          color+=vec3(.05,.045,.08)*exp(-abs(ray.y-farRidge)*160.)*.5;
+          float nearSnow=smoothstep(.078,.096,nearRidge)*step(nearRidge-(nearRidge-.072)*.6,ray.y)*gullies;
+          vec3 nearColor=mix(vec3(.016,.019,.034),vec3(.17,.19,.26),nearSnow*.75);
+          color=mix(color,nearColor,1.-smoothstep(nearRidge-.0025,nearRidge+.0025,ray.y));
+          // Radio masts with blinking red lights on three summits.
+          for(int i=0;i<3;i++){
+            float at=-2.4+float(i)*2.1;
+            vec2 spot=vec2(cos(at),sin(at));
+            float summit=.012+.07*skyNoise(spot*1.7+21.)+.03*skyNoise(spot*6.3+5.)+.01*skyNoise(spot*24.+2.);
+            float across=atan(sin(az-at),cos(az-at));
+            float mast=step(abs(across),.0009)*step(summit-.003,ray.y)*step(ray.y,summit+.012);
+            color=mix(color,vec3(.03,.035,.05),mast);
+            float blink=step(.45,fract(skyTime*.55+float(i)*.37));
+            color+=vec3(1.,.12,.1)*exp(-length(vec2(across,ray.y-summit-.013))*1100.)*blink*1.6;
+          }
         }
         gl_FragColor=vec4(color,1.);
       }
@@ -508,6 +535,8 @@ export class World {
     this.scene.add(this.road);
     this.freeway=new FreewayScenery(this.scene);
     this.cashScenery=new CashScenery(this.scene);
+    this.mountainScenery=new MountainScenery(this.scene,this.glowTexture);
+    this.mountainActive=false;
     this.roadsideSets=new Map();
     this.selectRoadside(false);
 
@@ -617,6 +646,20 @@ export class World {
       }
     }
     pieces.forEach(mesh=>{if(mesh.count) flush(mesh);});
+  }
+
+  // Swap the freeway scenery for the canyon stage and back.
+  showMountain(on) {
+    this.mountainActive=on;
+    this.mountainScenery.visible=on;
+    this.road.visible=!on;
+    this.freeway.setVisible(!on);
+    for(const mesh of [this.lampPosts,this.lampBulbs,this.lampHalos,this.lampBeams]) mesh.count=0;
+    for(const {light} of this.streetLights) light.intensity=on?0:85;
+    for(const group of this.roadside) group.visible=!on;
+    this.sky.rotation.y=0;
+    this.sky.material.uniforms.mountains.value=on?1:0;
+    this.scene.fog.density=on?.0024:.00335;
   }
 
   selectRoadside(cashRun) {
@@ -809,7 +852,8 @@ export class World {
     this.cockpit.wheel.rotation.z=options.wheelAngle;
     const lampPhase=drive.distance%48;
     const lampDistance=Math.min(lampPhase,48-lampPhase);
-    const cabinIllumination=Math.exp(-lampDistance*lampDistance/165);
+    const onMountain=drive.runMode==='mountain' && !demo;
+    const cabinIllumination=onMountain ? 0 : Math.exp(-lampDistance*lampDistance/165);
     this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinIllumination);
     this.sky.position.copy(position);
     this.sky.material.uniforms.skyTime.value=clock;
@@ -819,32 +863,44 @@ export class World {
     const travel=drive.distance;
     const frame=routeFrame(travel);
     const ramps=drive.cashRun?cashRampsNear(travel):[];
-    this.selectRoadside(drive.cashRun);
-    this.drawStreetLights(frame,travel,ramps);
-    if(!this.ultra) {
-      for(const {side,offset,light} of this.streetLights) {
-        const lamp=frame.point(side*9.25,offset-lampPhase);
-        light.position.set(lamp.x,6.28,lamp.z);
+    if(onMountain!==this.mountainActive) this.showMountain(onMountain);
+    if(onMountain) {
+      this.mountainScenery.update(frame,travel,clock);
+      this.cashScenery.update(frame,travel,[]);
+      this.sky.rotation.y=frame.heading;
+      if(!this.ultra) {
+        const sin=Math.sin(heading),cos=Math.cos(heading);
+        this.headlights.position.set(drive.x+sin*1.8,.56,-cos*1.8);
+        this.headlights.target.position.set(drive.x+sin*26,.12,-cos*26);
       }
-      const headlightTarget=frame.point(drive.x+Math.tan(heading)*17,24);
-      this.headlights.position.set(drive.x,.56,-1.8);
-      this.headlights.target.position.set(headlightTarget.x,.12,headlightTarget.z);
-    }
-    this.road.material.uniforms.heading.value=Math.sin(heading)*.72;
-    moveRoad(this.road,frame);
-    this.freeway.update(frame,travel,ramps);
-    this.cashScenery.update(frame,travel,ramps);
-    const loop=travel%CHUNK;
-    const index=Math.floor(travel/CHUNK);
-    for(let i=0;i<this.roadside.length;i++) {
-      const offset=((i-index)%this.roadside.length+this.roadside.length)%this.roadside.length;
-      const group=this.roadside[i];
-      group.visible=!this.ultra || offset<=4;
-      if(!group.visible) continue;
-      group.getObjectByName('neon halo').visible=!this.ultra;
-      const center=frame.point(0,(offset-1)*CHUNK-loop+CHUNK/2);
-      this.roadside[i].position.set(center.x+Math.sin(center.yaw)*CHUNK/2,0,center.z+Math.cos(center.yaw)*CHUNK/2);
-      this.roadside[i].rotation.y=center.yaw;
+    } else {
+      this.selectRoadside(drive.cashRun);
+      this.drawStreetLights(frame,travel,ramps);
+      if(!this.ultra) {
+        for(const {side,offset,light} of this.streetLights) {
+          const lamp=frame.point(side*9.25,offset-lampPhase);
+          light.position.set(lamp.x,6.28,lamp.z);
+        }
+        const headlightTarget=frame.point(drive.x+Math.tan(heading)*17,24);
+        this.headlights.position.set(drive.x,.56,-1.8);
+        this.headlights.target.position.set(headlightTarget.x,.12,headlightTarget.z);
+      }
+      this.road.material.uniforms.heading.value=Math.sin(heading)*.72;
+      moveRoad(this.road,frame);
+      this.freeway.update(frame,travel,ramps);
+      this.cashScenery.update(frame,travel,ramps);
+      const loop=travel%CHUNK;
+      const index=Math.floor(travel/CHUNK);
+      for(let i=0;i<this.roadside.length;i++) {
+        const offset=((i-index)%this.roadside.length+this.roadside.length)%this.roadside.length;
+        const group=this.roadside[i];
+        group.visible=!this.ultra || offset<=4;
+        if(!group.visible) continue;
+        group.getObjectByName('neon halo').visible=!this.ultra;
+        const center=frame.point(0,(offset-1)*CHUNK-loop+CHUNK/2);
+        this.roadside[i].position.set(center.x+Math.sin(center.yaw)*CHUNK/2,0,center.z+Math.cos(center.yaw)*CHUNK/2);
+        this.roadside[i].rotation.y=center.yaw;
+      }
     }
     this.road.material.uniforms.travel.value=travel%10560;
     this.road.material.uniforms.player.value=drive.x;

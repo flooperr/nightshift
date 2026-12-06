@@ -1,4 +1,5 @@
 import { MAINLINE, I5_BRANCH, MAP_START, MAP_STEP, BRANCH_START, FORK_DISTANCE } from './route-geometry.js';
+import { MOUNTAIN_ROUTE, MOUNTAIN_STEP } from './mountain-route.js';
 
 export { FORK_DISTANCE };
 
@@ -6,7 +7,22 @@ export const METERS_PER_MILE = 1609.344;
 const START_MILE = 85.10;
 const SPLIT_MILE = 93.58;
 export const MERGE_DISTANCE = (SPLIT_MILE-START_MILE)*METERS_PER_MILE;
-export const ROUTE_LENGTH = MERGE_DISTANCE+72.415*METERS_PER_MILE;
+const FREEWAY_LENGTH = MERGE_DISTANCE+72.415*METERS_PER_MILE;
+
+// The freeway is the default track; Mountain mode swaps in the canyon road.
+// headingSpan is the half-window used to measure the road's direction.
+const TRACKS = {
+  freeway:{data:MAINLINE,start:MAP_START,step:MAP_STEP,headingSpan:25,length:FREEWAY_LENGTH},
+  mountain:{data:MOUNTAIN_ROUTE.data,start:MOUNTAIN_ROUTE.start,step:MOUNTAIN_STEP,headingSpan:2,length:MOUNTAIN_ROUTE.length},
+};
+let track = TRACKS.freeway;
+export let ROUTE_LENGTH = FREEWAY_LENGTH;
+export let activeTrack = 'freeway';
+export function setTrack(name) {
+  track = TRACKS[name] ?? TRACKS.freeway;
+  activeTrack = TRACKS[name] ? name : 'freeway';
+  ROUTE_LENGTH = track.length;
+}
 
 // Northbound general-purpose exits. Mileposts are interchange references, not individually surveyed sign locations.
 const i5 = [
@@ -133,24 +149,32 @@ export const ROUTE_SIGNS = ROUTE_EXITS.flatMap((exit,index)=>{
   return length.map(([distance,label])=>({...exit,label,at:exit.distance-distance,isSplit:index===8&&!label}));
 }).sort((a,b)=>a.at-b.at);
 
-function mapPoint(data, start, meters) {
-  const t = (meters-start)/MAP_STEP;
+function mapPoint(data, start, meters, step=MAP_STEP) {
+  const t = (meters-start)/step;
   const i = Math.max(0,Math.min(data.length/2-2,Math.floor(t)));
   const fraction = t-i;
   const j=i*2;
   return [data[j]+(data[j+2]-data[j])*fraction,data[j+1]+(data[j+3]-data[j+1])*fraction];
 }
 
+const trackPoint = meters => mapPoint(track.data,track.start,meters,track.step);
+
 export function routeHeading(meters) {
-  const a=mapPoint(MAINLINE,MAP_START,meters-25);
-  const b=mapPoint(MAINLINE,MAP_START,meters+25);
+  const a=trackPoint(meters-track.headingSpan);
+  const b=trackPoint(meters+track.headingSpan);
   return Math.atan2(b[0]-a[0],b[1]-a[1]);
+}
+
+// Signed curvature (1/m, positive bends right) of the active track.
+export function routeCurvature(meters) {
+  const turn=routeHeading(meters+2)-routeHeading(meters-2);
+  return Math.atan2(Math.sin(turn),Math.cos(turn))/4;
 }
 
 export function advanceOnRoute(distance,nextDistance,x,slope) {
   if(nextDistance===distance) return {x,yaw:0};
-  const [east,north]=mapPoint(MAINLINE,MAP_START,distance);
-  const [nextEast,nextNorth]=mapPoint(MAINLINE,MAP_START,nextDistance);
+  const [east,north]=trackPoint(distance);
+  const [nextEast,nextNorth]=trackPoint(nextDistance);
   const heading=routeHeading(distance);
   const yaw=routeHeading(nextDistance)-heading;
   const dx=nextEast-east,dz=nextNorth-north;
@@ -162,17 +186,18 @@ export function advanceOnRoute(distance,nextDistance,x,slope) {
 }
 
 export function routeFrame(distance) {
-  const origin=mapPoint(MAINLINE,MAP_START,distance);
+  const origin=trackPoint(distance);
   const heading=routeHeading(distance), sin=Math.sin(heading), cos=Math.cos(heading);
   function local(east,north) {
     const x=east-origin[0],y=north-origin[1];
     return {x:x*cos-y*sin,z:-(x*sin+y*cos)};
   }
   return {
+    origin, heading, local,
     point(x, ahead) {
       if(ahead===0) return {x,z:0,yaw:0};
       const along=distance+ahead;
-      const middle=mapPoint(MAINLINE,MAP_START,along);
+      const middle=trackPoint(along);
       const direction=routeHeading(along);
       return {...local(middle[0]+x*Math.cos(direction),middle[1]-x*Math.sin(direction)),yaw:heading-direction};
     },

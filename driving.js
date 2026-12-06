@@ -1,6 +1,6 @@
 import { mphToMetersPerSecond } from './units.js';
 import { GEAR_SPEED_LIMITS, gearForSpeed, throttleAcceleration } from './transmission.js';
-import { advanceOnRoute, ROUTE_LENGTH } from './route.js';
+import { advanceOnRoute, routeCurvature, routeHeading, ROUTE_LENGTH } from './route.js';
 import { CASH_RAMPS, CASH_RULES, COLLISION_LIMIT, RAMP_ENTRY_X, RAMP_HALF_WIDTH, rampCenter, rampEntrance, runEarnings } from './cash-run.js';
 
 export const LANE = 3.65;
@@ -20,6 +20,17 @@ export const UNLOCKED_SPEED = mphToMetersPerSecond(210);
 const STEERING_REFERENCE_SPEED = 96;
 export const BARRIER_FACE = 9.55;
 const BARRIER_OFFSET = BARRIER_FACE - .91;
+// Mountain mode: pure grip. The car follows the wheel exactly, limited only by
+// full steering lock and by how much cornering force the tires can hold.
+export const MOUNTAIN_RAIL = 4.35;
+export const MOUNTAIN_LANE = 1.8;
+const MOUNTAIN_EDGE = MOUNTAIN_RAIL - .82;
+export const MOUNTAIN_LOCK = 1/5.2;
+export const MOUNTAIN_GRIP = 19.5;
+// The wheel turns in quickly at parking speeds and a little more calmly at
+// speed, and unwinds faster than it turns in so the car settles crisply.
+const MOUNTAIN_TURN_IN = [13, 9];
+const MOUNTAIN_UNWIND = 15;
 const FULL_STEERING_SPEED = mphToMetersPerSecond(80);
 const MIN_PASS_SPEED = 13;
 const PLAYER_HALF_WIDTH_REDUCTION = .91 * (1 - PLAYER_CAR_SCALE);
@@ -75,8 +86,10 @@ export class Drive {
     this.reset();
   }
 
-  reset(trafficDensity=this.trafficDensity??50,runMode='casual') {
+  reset(trafficDensity=this.trafficDensity??50,runMode='casual',{manual=false}={}) {
     this.runMode=runMode;
+    // Full manual is offered on the mountain stage.
+    this.manualOnly=runMode==='mountain' && manual;
     this.cashRules=CASH_RULES.get(runMode);
     this.ramp=null;
     this.collisions=0;
@@ -88,6 +101,9 @@ export class Drive {
     this.barrierSide = 0;
     this.steerDirection = 0;
     this.steerTime = 0;
+    this.wheel = 0;
+    this.yaw = 0;
+    this.runTime = 0;
     this.speed = 0;
     this.acceleration = 0;
     this.gear = 1;
@@ -104,6 +120,10 @@ export class Drive {
     this.trafficTime = 0;
     this.traffic = [];
     this.staggeredPairs = [];
+    if (this.mountain) {
+      this.x = MOUNTAIN_LANE;
+      return;
+    }
     const opening = [1, 3, 0, 4, 2];
     const count = trafficCount(this.trafficDensity);
     for(let i=0;i<count;i++) this.addTraffic(40+i*489.6/Math.max(1,count-1),opening[i]);
@@ -113,7 +133,7 @@ export class Drive {
 
   setTrafficDensity(percent) {
     const density = clamp(Math.round(percent),0,100);
-    if(this.cashRun || density===this.trafficDensity) return;
+    if(this.cashRun || this.mountain || density===this.trafficDensity) return;
     this.trafficDensity = density;
     const count = trafficCount(density);
     if(this.traffic.length>count) {
@@ -159,8 +179,9 @@ export class Drive {
   }
 
   get cashRun() { return Boolean(this.cashRules); }
-  get automatic() { return !this.cashRules?.manual && this.manualShiftTime===0; }
-  get heading() { return Math.atan(this.lateralSlope); }
+  get mountain() { return this.runMode==='mountain'; }
+  get automatic() { return !this.cashRules?.manual && !this.manualOnly && this.manualShiftTime===0; }
+  get heading() { return this.mountain ? this.yaw : Math.atan(this.lateralSlope); }
   get unbanked() {
     if(!this.cashRun || this.end) return 0;
     return this.ramp ? this.rampPayout : runEarnings(this.distance,this.cashRules.payPerMile);
@@ -203,6 +224,10 @@ export class Drive {
     const roomAhead = Math.max(0,distanceLimit-this.distance);
     this.speed = Math.min(this.speed,Math.sqrt(2*15*roomAhead),roomAhead/dt);
     this.acceleration = (this.speed - previousSpeed) / dt;
+    if (this.mountain) {
+      this.stepMountain(dt, input);
+      return;
+    }
     const steeringGrip = Math.min(1, this.speed / 11);
     const steering = input.steer * steeringGrip;
     const direction = Math.sign(steering);
@@ -264,6 +289,51 @@ export class Drive {
       this.end='ROUTE COMPLETE';
     }
     if (this.end) this.events.push({type:'end', label:this.end});
+  }
+
+  stepMountain(dt, input) {
+    this.runTime += dt;
+    const steer = clamp(input.steer,-1,1);
+    const turningIn = Math.abs(steer) > Math.abs(this.wheel) && steer * this.wheel >= 0;
+    const turnIn = MOUNTAIN_TURN_IN[0] + (MOUNTAIN_TURN_IN[1] - MOUNTAIN_TURN_IN[0]) * clamp(this.speed / 40, 0, 1);
+    this.wheel = ease(this.wheel, steer, turningIn ? turnIn : MOUNTAIN_UNWIND, dt);
+    if (!input.steer && Math.abs(this.wheel) < .01) this.wheel = 0;
+    const speed = this.speed;
+    const maxCurvature = Math.min(MOUNTAIN_LOCK, MOUNTAIN_GRIP / Math.max(1, speed * speed));
+    const road = routeCurvature(this.distance);
+    // Frenet frame: distance along the road, offset across it, yaw relative to it.
+    const along = speed * Math.cos(this.yaw) / Math.max(.35, 1 - road * this.x) * dt;
+    const next = clamp(this.distance + along, -200, ROUTE_LENGTH);
+    // Steering turns the car; the road turning beneath it changes only the
+    // relative yaw, so the car's map heading is exactly preserved.
+    this.yaw += speed * this.wheel * maxCurvature * dt + routeHeading(this.distance) - routeHeading(next);
+    this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
+    this.x += speed * Math.sin(this.yaw) * dt;
+    this.distance = next;
+    if (Math.abs(this.x) > MOUNTAIN_EDGE) {
+      const side = Math.sign(this.x);
+      this.x = side * MOUNTAIN_EDGE;
+      const into = Math.sin(this.yaw) * side;
+      if (into > 0) {
+        const impact = speed * into;
+        if (this.barrierSide !== side && impact > 1.2) {
+          this.events.push({type:'scrape', barrier:true, side, strength:clamp(impact/14,.15,1)});
+          this.speed = Math.max(0, this.speed - Math.min(9, impact * .55));
+        }
+        // The rail turns the car until it runs parallel.
+        this.yaw = Math.cos(this.yaw) >= 0 ? 0 : Math.PI;
+      }
+      this.barrierSide = side;
+      if (this.speed > 8) this.speed -= 4 * dt;
+    } else if (Math.abs(this.x) < MOUNTAIN_EDGE - .2) {
+      this.barrierSide = 0;
+    }
+    this.vx = this.speed * Math.sin(this.yaw);
+    this.lateralSlope = Math.tan(clamp(this.yaw, -1.3, 1.3));
+    if (this.distance >= ROUTE_LENGTH) {
+      this.end = 'STAGE COMPLETE';
+      this.events.push({type:'end', label:this.end});
+    }
   }
 
   canMerge(car, lane) {
