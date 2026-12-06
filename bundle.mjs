@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
+import { TRAFFIC_MODELS } from './traffic-visuals.js';
 
 const cwd=fileURLToPath(new URL('.',import.meta.url));
 const output=resolve(process.argv[2]||'Nightshift.html');
@@ -12,7 +13,7 @@ const esbuild=process.env.ESBUILD_BINARY;
 const script=execFileSync(esbuild||'npx',esbuild?args:['--no-install','esbuild',...args],{
   cwd,encoding:'utf8',maxBuffer:16*1024*1024,
 });
-const models=Object.fromEntries(['coupe','sedan','suv','cockpit'].map(name=>[
+const models=Object.fromEntries([...TRAFFIC_MODELS.map(model=>model.name),'cockpit'].map(name=>[
   name,data(`./assets/${name}.glb`,'model/gltf-binary'),
 ]));
 const css=read('./style.css').toString().replace(/\.\/assets\/(display|text)\.woff2/g,

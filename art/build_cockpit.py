@@ -270,12 +270,11 @@ for n in range(72):
     pipe('Dash stitching', [(x,-.472,z),(x+.012,-.474,z+.001)], .00115, thread, sides=0)
 
 # Freestanding instrument display and the driver-oriented portrait screen.
-box('Cluster dash mount', (-.246,-.345,-1.315), (.194,.248,.089), lower, .024, 5)
-box('Instrument cluster case', (-.246,-.155,-1.272), (.445,.199,.066), lower, .025, 5)
-box('Instrument cluster frame', (-.246,-.155,-1.232), (.426,.181,.023), edge, .018, 5)
-box('Instrument hood', (-.246,-.058,-1.205), (.441,.032,.129), soft, .015, 5)
-driver_screen = empty('DriverDisplay', (-.246,-.155,-1.215), shell)
-driver_screen.rotation_euler.x = radians(5)
+box('Molded instrument brow', (-.246,-.431,-1.175), (.635,.245,.310), soft, .064)
+box('Recessed cluster surround', (-.246,-.409,-1.022), (.463,.203,.029), inset, .025, 3)
+box('Cluster gasket', (-.246,-.409,-1.001), (.427,.182,.012), edge, .015, 3)
+driver_screen = empty('DriverDisplay', (-.246,-.409,-.993), shell)
+driver_screen.rotation_euler.x = radians(3)
 box('Portrait console case', (.437,-.586,-.891), (.331,.468,.072), lower, .033, -20)
 box('Portrait console frame', (.437,-.576,-.854), (.308,.439,.029), edge, .028, -20)
 box('Console control bezel', (.437,-.803,-.786), (.305,.051,.025), inset, .013, -20)

@@ -1,6 +1,7 @@
 import { clamp, ease, trafficBlinker, BARRIER_FACE, MAX_SPEED, PLAYER_CAR_SCALE } from './driving.js';
 import { createCockpitDisplays } from './cockpit-displays.js';
 import { cockpitFov, COCKPIT_PULLBACK, DRIVER_SEAT_X } from './cockpit-camera.js';
+import { TRAFFIC_MODELS, trafficModel } from './traffic-visuals.js';
 import { FORK_DISTANCE, ROUTE_SIGNS, routeFrame } from './route.js';
 import { makeExitSign } from './route-signs.js';
 import { cashRampsNear, RAMP_HALF_WIDTH, rampCenter, rampEntrance, rampSign, freewayPoleX } from './cash-run.js';
@@ -95,7 +96,9 @@ export class CompatibilityWorld {
     this.eye=ease(this.eye,seatX,options.snap?1000:8,dt);
     this.eyeHeight=1.235;
     this.cameraBack=.30*seatCos+DRIVER_SEAT_X*seatSin;
-    this.lens=h/(2*Math.tan(cockpitFov(speed,options.driveMotion,options.motionScale)*Math.PI/360));
+    const fov=cockpitFov(speed,options.driveMotion,options.motionScale);
+    this.fov=options.snap ? fov : ease(this.fov??fov,fov,5.6,dt);
+    this.lens=h/(2*Math.tan(this.fov*Math.PI/360));
     this.horizon=h*(.48+options.driveMotion*.006)+Math.sin(time*58)*this.kick*17*options.motionScale;
     const steerTarget=menu ? 0 : clamp(drive.vx,-10,10);
     this.cameraSteer=options.snap ? steerTarget : ease(this.cameraSteer,steerTarget,7,dt);
@@ -115,6 +118,20 @@ export class CompatibilityWorld {
     c.save();
     c.strokeStyle=curtain;c.lineWidth=h*.058;c.shadowColor='#4b77cc';c.shadowBlur=h*.027;
     c.beginPath();c.moveTo(0,h*.285);c.bezierCurveTo(w*.35,h*.38,w*.6,h*(.14+Math.sin(time*.3)*.025),w,h*.225);c.stroke();
+    c.restore();
+    c.save();
+    c.globalAlpha=.36;
+    for(let i=0;i<5;i++) {
+      this.glow(w*(.12+i*.19),this.horizon-h*(.105+rand(i+40)*.10),w*.19,
+        i%2?'#6979b38c':'#9b649776',.24);
+    }
+    c.restore();
+    const moonX=w*.27,moonY=h*.255,moonR=Math.max(3,h*.013);
+    this.glow(moonX,moonY,moonR*3.4,'#8da3cc46');
+    c.save();
+    c.beginPath();c.arc(moonX,moonY,moonR,0,Math.PI*2);c.clip();
+    c.fillStyle='#a3b8d1';c.fillRect(moonX-moonR,moonY-moonR,moonR*2,moonR*2);
+    c.fillStyle='#3c4b67';c.beginPath();c.arc(moonX-moonR*.31,moonY-moonR*.24,moonR,0,Math.PI*2);c.fill();
     c.restore();
     const planetX=w*.756,planetY=h*.207,planetR=Math.max(7,h*.027);
     this.glow(planetX,planetY,h*.18,'#7797f751');
@@ -220,7 +237,7 @@ export class CompatibilityWorld {
     this.drawRoute(distance);
     this.drawCashSigns(distance,ramps);
     const cars=drive.traffic.filter(car=>car.s>start+4&&car.s<405)
-      .map(car=>({x:car.x,z:car.s+(menu?-13:0),vx:car.vx,kind:car.kind,
+      .map(car=>({x:car.x,z:car.s+(menu?-13:0),vx:car.vx,kind:trafficModel(car),
         scale:car.isFriend ? PLAYER_CAR_SCALE : 1,palette:car.color??palette[car.i%palette.length],blinker:trafficBlinker(car),braking:car.braking,sharp}));
     cars.sort((a,b)=>b.z-a.z).forEach(car=>this.car(car));
     c.strokeStyle='#a9c7ee36';c.lineWidth=.65;
@@ -328,9 +345,10 @@ export class CompatibilityWorld {
 
   car({x,z,vx,kind,palette:color,blinker,braking=false,scale=1,rear=false,heading,sharp=false}) {
     const c=this.ctx;
-    const deck=[.70,.81,1.03][kind];
-    const roof=[1.24,1.41,1.68][kind];
-    const modelW=[1.0,.95,1.05][kind];
+    const {deck,roof,width:modelW,length,back,roofBack,roofFront,glassFront,lamps}=TRAFFIC_MODELS[kind];
+    const tallLamps=lamps==='upright';
+    const rearFace=-length+.04;
+    const frontFace=length-.08;
     const steer=clamp(vx*.014,-.25,.25);
     const sin=Math.sin(heading??0),cos=Math.cos(heading??0);
     const worldPoint=(dx,y,dz)=>heading===undefined
@@ -352,38 +370,52 @@ export class CompatibilityWorld {
       panel([[s*.91,.11,-1.64],[s*1.03,.11,-1.64],[s*1.05,.62,-1.49],
               [s*1.02,.58,-1.09],[s*.81,.14,-1.11]],'#0b111b');
     }
-    panel([[-modelW,.39,-1.85],[-.85,.27,-2.11],[.85,.27,-2.11],[modelW,.39,-1.85],
-      [modelW,deck,-1.25],[.94,deck-.09,1.99],[-.94,deck-.09,1.99],[-modelW,deck,-1.25]],shade(color,.55));
-    panel([[-modelW,deck,-1.51],[-.86,deck-.055,-2.10],[.86,deck-.055,-2.10],
-      [modelW,deck,-1.51],[.91,deck+.08,1.15],[.74,deck-.08,2.08],[-.74,deck-.08,2.08],
+    panel([[-modelW,.39,rearFace+.23],[-.85,.27,rearFace],[.85,.27,rearFace],[modelW,.39,rearFace+.23],
+      [modelW,deck,-1.25],[.94,deck-.09,frontFace-.09],[-.94,deck-.09,frontFace-.09],[-modelW,deck,-1.25]],shade(color,.55));
+    panel([[-modelW,deck,-1.51],[-.86,deck-.055,rearFace],[.86,deck-.055,rearFace],
+      [modelW,deck,-1.51],[.91,deck+.08,1.15],[.74,deck-.08,frontFace],[-.74,deck-.08,frontFace],
       [-.91,deck+.08,1.15]],shade(color,.9));
-    panel([[-.77,deck+.041,-1.48],[.77,deck+.041,-1.48],[.66,roof,-.47],
-      [.60,roof-.021,.40],[.74,deck+.06,1.08],[-.74,deck+.06,1.08],[-.60,roof-.021,.40],
-      [-.66,roof,-.47]],'#24364a');
-    panel([[-.66,roof,-.47],[.66,roof,-.47],[.60,roof-.021,.40],[-.60,roof-.021,.40]],shade(color,.77));
+    if(kind===5) {
+      panel([[-.74,deck+.04,rearFace+.1],[.74,deck+.04,rearFace+.1],
+        [.72,deck+.05,back-.14],[-.72,deck+.05,back-.14]],'#17212c');
+      for(const side of [-1,1]) panel([[side*.74,deck+.12,rearFace+.1],[side*.88,deck+.12,rearFace+.1],
+        [side*.88,deck+.13,back-.14],[side*.74,deck+.13,back-.14]],shade(color,.70));
+    }
+    panel([[-.77,deck+.041,back],[.77,deck+.041,back],[.66,roof,roofBack],
+      [.60,roof-.021,roofFront],[.74,deck+.06,glassFront],[-.74,deck+.06,glassFront],
+      [-.60,roof-.021,roofFront],[-.66,roof,roofBack]],'#24364a');
+    panel([[-.66,roof,roofBack],[.66,roof,roofBack],[.60,roof-.021,roofFront],
+      [-.60,roof-.021,roofFront]],shade(color,.77));
     if(rear) {
-      panel([[-.60,roof-.021,.40],[.60,roof-.021,.40],[.74,deck+.06,1.08],[-.74,deck+.06,1.08]],'#182939');
-      panel([[-.74,deck-.08,2.08],[.74,deck-.08,2.08],[.77,.22,2.18],[-.77,.22,2.18]],shade(color,.66));
-      panel([[-.38,deck-.30,2.19],[.38,deck-.30,2.19],[.40,deck-.17,2.12],[-.40,deck-.17,2.12]],'#141e2e');
+      panel([[-.60,roof-.021,roofFront],[.60,roof-.021,roofFront],[.74,deck+.06,glassFront],[-.74,deck+.06,glassFront]],'#182939');
+      panel([[-.74,deck-.08,frontFace],[.74,deck-.08,frontFace],[.77,.22,frontFace+.10],[-.77,.22,frontFace+.10]],shade(color,.66));
+      panel([[-.38,deck-.30,frontFace+.09],[.38,deck-.30,frontFace+.09],[.40,deck-.17,frontFace+.04],[-.40,deck-.17,frontFace+.04]],'#141e2e');
       for(const side of [-1,1]){
-        panel([[side*.42,deck-.19,2.13],[side*.77,deck-.20,2.13],[side*.75,deck-.10,2.09],
-          [side*.42,deck-.12,2.10]],blinker===side?'#ffc45a':'#e7f7ff');
+        panel([[side*.42,deck-.19,frontFace+.05],[side*.77,deck-.20,frontFace+.05],[side*.75,deck-.10,frontFace+.01],
+          [side*.42,deck-.12,frontFace+.02]],blinker===side?'#ffc45a':'#e7f7ff');
       }
       return;
     }
-    panel([[-.63,deck+.09,-1.4],[.63,deck+.09,-1.4],[.58,roof-.045,-.51],[-.58,roof-.045,-.51]],'#182939');
-    panel([[-.70,.32,-2.12],[.70,.32,-2.12],[.69,deck-.16,-2.12],[-.69,deck-.16,-2.12]],'#101722');
-    panel([[-.16,deck-.24,-2.145],[.16,deck-.24,-2.145],[.16,deck-.14,-2.145],[-.16,deck-.14,-2.145]],'#a8aeb2');
+    panel([[-.70,deck+.065,back],[.70,deck+.065,back],[.58,roof-.045,roofBack],[-.58,roof-.045,roofBack]],'#182939');
+    panel([[-modelW,deck-.06,rearFace],[modelW,deck-.06,rearFace],
+      [.84,.27,rearFace],[-.84,.27,rearFace]],shade(color,.65));
+    if(lamps==='bar') panel([[-.76,deck-.11,rearFace-.02],[.76,deck-.11,rearFace-.02],
+      [.76,deck-.078,rearFace-.02],[-.76,deck-.078,rearFace-.02]],'#ff6172');
+    panel([[-.70,.32,rearFace-.015],[.70,.32,rearFace-.015],[.69,deck-.16,rearFace-.015],[-.69,deck-.16,rearFace-.015]],'#101722');
+    panel([[-.16,deck-.24,rearFace-.025],[.16,deck-.24,rearFace-.025],[.16,deck-.14,rearFace-.025],[-.16,deck-.14,rearFace-.025]],'#a8aeb2');
     for(const s of [-1,1]){
-      const light=point(s*.63,deck-.13,-2.143);
+      const light=point(s*(tallLamps?.77:.63),deck-.13,rearFace-.035);
       this.glow(light[0],light[1],k*(braking?.63:.42)*(sharp?.65:1),braking?'#ff5364ee':'#ff325fa3',.65);
-      panel([[s*.40,deck-.16,-2.147],[s*.84,deck-.15,-2.147],[s*.82,deck-.08,-2.147],
-        [s*.40,deck-.09,-2.147]],braking?'#ff7b85':'#ff3e62');
-      panel([[s*.48,deck-.119,-2.15],[s*.80,deck-.119,-2.15],[s*.80,deck-.094,-2.15],
-        [s*.48,deck-.094,-2.15]],'#ffd1d5');
+      const zLamp=rearFace-.04;
+      const inside=tallLamps?.72:.40, outside=tallLamps?.87:.84;
+      const lower=deck-(tallLamps?.36:.16);
+      panel([[s*inside,lower,zLamp],[s*outside,lower+.01,zLamp],
+        [s*outside,deck-.08,zLamp],[s*inside,deck-.09,zLamp]],braking?'#ff7b85':'#ff3e62');
+      panel([[s*(inside+.02),deck-.119,zLamp-.004],[s*(outside-.02),deck-.119,zLamp-.004],
+        [s*(outside-.02),deck-.094,zLamp-.004],[s*(inside+.02),deck-.094,zLamp-.004]],'#ffd1d5');
     }
     if(blinker) {
-      const light=point(blinker*.83,deck-.09,-2.16);
+      const light=point(blinker*.83,deck-.09,rearFace-.045);
       this.glow(light[0],light[1],Math.max(2,k*(sharp?.34:.52)),'#ffab32d9',.65);
       c.fillStyle='#ffc45a';
       c.fillRect(light[0]-Math.max(1,k*.12),light[1],Math.max(2,k*.24),Math.max(2,k*.08));
@@ -479,8 +511,10 @@ export class CompatibilityWorld {
     c.shadowColor=cabin;c.shadowBlur=h*.015;
     c.beginPath();c.moveTo(0,h*.788);c.bezierCurveTo(w*.43,h*.728,w*.77,h*.779,w,h*.746);c.stroke();c.shadowBlur=0;
     const clusterW=Math.min(.23*w,.34*h);
-    const clusterX=w*.405-clusterW/2,clusterY=h*.654;
-    c.fillStyle='#647586';c.fillRect(clusterX-2,clusterY-2,clusterW+4,clusterW*.415+4);
+    const clusterX=w*.405-clusterW/2,clusterY=h*.735;
+    this.polygon([[clusterX-15,clusterY+4],[clusterX-7,clusterY-10],[clusterX+clusterW+8,clusterY-10],
+      [clusterX+clusterW+17,clusterY+5],[clusterX+clusterW+8,clusterY+clusterW*.415+5],
+      [clusterX-7,clusterY+clusterW*.415+5]],'#0b121c');
     c.drawImage(this.cockpitDisplay.driverCanvas,clusterX,clusterY,clusterW,clusterW*.415);
 
     const screenW=Math.min(w*.17,h*.128),screenH=screenW*1.36;

@@ -77,13 +77,13 @@ function drawCluster(ctx,accent,speed,gear,rpm,distance,automatic) {
     text(ctx,String(tick),x,63,13,tick===8?red:muted,'center');
   }
 
-  text(ctx,distance,34,137,25);
-  text(ctx,'TRIP MI',34,160,12,muted);
-  text(ctx,String(speed),256,146,72,white,'center',750);
-  text(ctx,'MPH',256,168,15,muted,'center');
-  card(ctx,375,87,105,95,9,surface);
-  text(ctx,String(gear),427,144,52,white,'center',700);
-  text(ctx,automatic?'AUTO':'MANUAL',427,165,12,accent,'center');
+  text(ctx,distance,34,115,24);
+  text(ctx,'TRIP MI',34,138,12,muted);
+  text(ctx,String(speed),248,116,64,white,'center',750);
+  text(ctx,'MPH',323,114,13,muted,'center');
+  card(ctx,375,72,105,80,9,surface);
+  text(ctx,String(gear),427,121,45,white,'center',700);
+  text(ctx,automatic?'AUTO':'MANUAL',427,140,12,accent,'center');
   ctx.fillStyle=line;
   ctx.fillRect(32,187,width,1);
 }

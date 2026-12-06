@@ -55,7 +55,7 @@ Deploy the website ZIP to Netlify. Run the included Node.js room server on a hos
 
 The primary renderer uses Three.js with WebGL 2, batched geometry, instancing, and adaptive internal resolution targeting 60 FPS. Browsers without WebGL 2 automatically get a projected Canvas 2D compatibility view. Both renderers use the same simulation and input. Frame rate depends on the browser and hardware.
 
-The original coupe, sedan, and SUV are in `art/`. Blender 4.3 generated the editable `.blend` files and the GLB exports using `art/build_cars.py`. Regenerate them with:
+The seven original traffic models are in `art/`. Blender 4.3 generated the editable `.blend` files and the GLB exports using `art/build_cars.py`. Regenerate them with:
 
 ```sh
 blender -b -t 2 -P art/build_cars.py

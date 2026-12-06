@@ -1,6 +1,7 @@
 import { LANE, BARRIER_FACE, trafficBlinker, PLAYER_CAR_SCALE } from './driving.js';
 import { CompatibilityWorld, palette } from './compatibility.js';
 import { routeFrame } from './route.js';
+import { trafficModel } from './traffic-visuals.js';
 
 const WIDTH = 360;
 const HEIGHT = 148;
@@ -77,7 +78,7 @@ export class RearMirror extends CompatibilityWorld {
     const cars = drive.traffic.filter(car => this.depth(car.x,-car.s)>-2.8)
       .sort((a,b)=>this.depth(b.x,-b.s)-this.depth(a.x,-a.s));
     for(const car of cars){
-      this.car({x:car.x,z:-car.s,vx:car.vx,kind:car.kind,
+      this.car({x:car.x,z:-car.s,vx:car.vx,kind:trafficModel(car),
         scale:car.isFriend ? PLAYER_CAR_SCALE : 1,palette:car.color??palette[car.i%palette.length],blinker:trafficBlinker(car),rear:true});
     }
     this.car({x:drive.x,z:0,vx:drive.vx,kind:0,palette:'#b3c1cc',scale:PLAYER_CAR_SCALE,rear:true,heading:drive.heading});
