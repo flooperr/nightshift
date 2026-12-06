@@ -10,6 +10,7 @@ import { CASH_RAMPS, COLLISION_LIMIT } from './cash-run.js';
 import { currentHighway, upcomingExits, remainingDistance, routeHeading } from './route.js';
 import { cockpitAim, followCockpitYaw } from './cockpit-camera.js';
 import { OnlineDrive } from './online.js';
+import { connectSettings } from './settings.js';
 
 const $=id=>document.getElementById(id);
 const prefs={
@@ -25,7 +26,7 @@ mirrorFrames.forEach((frame,i)=>styleMirror(frame,i===1));
 let mirrors=[];
 const keys=new Set();
 const fingers=new Map();
-const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850};
+const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'balanced',motionScale:1,showMirrors:true};
 let cameraYaw=0;
 const hudFields=Object.fromEntries(['score','live-best','distance','speed','gear','combo']
   .map(id=>[id,$(id)]));
@@ -59,17 +60,25 @@ const online=new OnlineDrive({
   shiftBlocked(){shiftFeedbackUntil=elapsed+1;},
 });
 const trafficSlider=$('traffic-density');
-trafficSlider.value=prefs.get('traffic-density',trafficSlider.defaultValue);
-function showTrafficDensity() {
-  const percent=`${trafficSlider.value}%`;
-  setText($('traffic-density-value'),percent);
-  trafficSlider.setAttribute('aria-valuetext',percent);
-}
-showTrafficDensity();
-trafficSlider.addEventListener('input',()=>{
-  showTrafficDensity();
-  prefs.set('traffic-density',trafficSlider.value);
+const settingsDialog=$('settings');
+const settings=connectSettings(settingsDialog,prefs,values=>{
+  audio.volume=Number(values.volume)/100;
+  options.graphics=values.graphics;
+  options.motionScale=values.motion==='reduced' ? .22 : 1;
+  options.showMirrors=values.mirrors;
+  document.body.dataset.hud=values['hud-layout'];
+  for(const canvas of mirrorFrames) canvas.parentElement.hidden=!values.mirrors;
+  world?.setQuality(values.graphics);
+  options.snap=true;
 });
+function openSettings() {
+  const paused=options.mode==='paused';
+  let locked='';
+  if(paused && drive.cashRun) locked='Traffic is fixed at '+drive.trafficDensity+'% for this Cash Run.';
+  if(paused && drive.runMode==='online') locked='Traffic is fixed at 75% while driving with friends.';
+  settings.open(locked);
+}
+
 
 function setText(element,value) { if(element.textContent!==value) element.textContent=value; }
 function active(key) { return keys.has(key) || [...fingers.values()].includes(key); }
@@ -87,6 +96,7 @@ function updateBest() {
   setText($('menu-best'),best?formatted(best):'—');
 }
 function mode(state) {
+  if(state!=='menu' && state!=='paused' && settingsDialog.open) settingsDialog.close();
   options.mode=state;
   document.body.dataset.mode=state;
   $('pause-screen').hidden=state!=='paused';
@@ -183,7 +193,6 @@ function newRun(runMode=drive.runMode) {
   document.body.dataset.run=runMode;
   $('cash-hud').hidden=!drive.cashRun;
   $('casual-score').hidden=drive.cashRun || isOnline;
-  $('traffic-settings').hidden=drive.cashRun || isOnline;
   $('locked-traffic').hidden=!drive.cashRun;
   if(drive.cashRun) setText($('locked-traffic'),
     drive.trafficDensity+'% traffic locked'+(drive.cashRules.manual?' · Manual gears only':''));
@@ -354,7 +363,7 @@ function finish() {
 
 const driverKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space']);
 window.addEventListener('keydown',event=>{
-  if(event.metaKey||event.ctrlKey||event.altKey) return;
+  if(event.metaKey||event.ctrlKey||event.altKey||settingsDialog.open) return;
   const key=event.code;
   if(options.mode==='lobby') {
     if(key==='Escape') {event.preventDefault();goMenu();}
@@ -430,6 +439,8 @@ $('copy-code').addEventListener('click',async ()=>{
 $('pause').addEventListener('click',togglePause);
 $('resume').addEventListener('click',togglePause);
 $('sound').addEventListener('click',toggleAudio);
+$('settings-open').addEventListener('click',openSettings);
+$('settings-pause').addEventListener('click',openSettings);
 for(const id of ['retry','restart']) $(id).addEventListener('click',()=>newRun());
 for(const id of ['leave','back']) $(id).addEventListener('click',goMenu);
 window.addEventListener('resize',()=>{world?.resize();options.snap=true;});
@@ -458,7 +469,7 @@ function frame(ms) {
       for(let i=0;i<steps;i++) drive.step(dt/steps,{throttle,brake,steer});
     }
     const motion=clamp(drive.acceleration/(drive.acceleration<0?20:12),-1,1);
-    options.driveMotion=ease(options.driveMotion,motion,5,dt);
+    options.driveMotion=ease(options.driveMotion,motion*options.motionScale,5,dt);
     options.wheelAngle=ease(options.wheelAngle,-steer*.82,9,dt);
     if(drive.events.length) processEvents();
     const rpm=engineRpm(drive.speed,drive.gear,throttle);
@@ -472,19 +483,19 @@ function frame(ms) {
     noticeTime=Math.max(0,noticeTime-dt);
     flash=Math.max(0,flash-dt*1.7);
     $('notice').style.opacity=String(Math.min(1,noticeTime*2.2));
-    $('impact').style.opacity=String(flash);
+    $('impact').style.opacity=String(flash*options.motionScale);
     if(playing) audio.update({rpm,gear:drive.gear,speed:drive.speed,throttle,brake});
     if(drive.end) finish();
   }
   if(menu || playing || connected || options.snap) {
     const viewDrive=menu ? preview : drive;
     const roadYaw=routeHeading(viewDrive.distance);
-    const targetYaw=cockpitAim(roadYaw,viewDrive.heading);
+    const targetYaw=cockpitAim(roadYaw,viewDrive.heading*options.motionScale);
     cameraYaw=options.snap ? targetYaw : followCockpitYaw(cameraYaw,targetYaw,dt);
     if(options.mode!=='paused' || options.snap || connected) options.viewHeading=cameraYaw-roadYaw;
     world.draw(viewDrive,menu && options.mode==='lobby' ? {...options,mode:'menu'} : options,dt,elapsed);
-    if(options.mode==='playing' || options.mode==='paused') {
-      for(const mirror of mirrors) mirror.draw(drive,elapsed,options.snap);
+    if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
+      for(const mirror of mirrors) mirror.draw(drive,elapsed,options.snap,options.graphics==='performance'?20:30);
     }
     options.snap=false;
   }
@@ -499,9 +510,10 @@ async function boot() {
     if(!context) mirrors=mirrorFrames.map((frame,i)=>new RearMirror(frame,i===0?-1:1));
     document.body.dataset.renderer=context?'webgl':'compatibility';
     await world.populate();
+    world.setQuality(options.graphics);
     renderPrefs();
     updateBest();
-    start.replaceChildren('CASUAL DRIVE ',document.createElement('i'));
+    $('settings-open').disabled=false;
     start.disabled=false;
     cashStart.disabled=false;
     hardStart.disabled=false;

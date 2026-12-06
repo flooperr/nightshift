@@ -16,22 +16,22 @@
     <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>NIGHTSHIFT</div>
     <div class="top-actions">
       <button id="sound" type="button" title="Toggle audio (M)" aria-pressed="true">SOUND <span>ON</span></button>
+      <button id="settings-open" type="button" disabled>SETTINGS</button>
       <button id="pause" type="button" title="Pause (Esc)" aria-label="Pause"><b aria-hidden="true"></b></button>
     </div>
   </header>
 
   <main class="screen menu" id="menu">
     <div class="menu-content">
-      <div class="eyebrow"><span></span> HIGHWAY ARCADE</div>
       <h1>NIGHT<span>SHIFT</span></h1>
-      <p>Free drive from Avery Parkway onto the 405.</p>
+      <p>Night driving from Avery Parkway to the 405.</p>
       <div class="mode-buttons">
-        <button id="start" class="primary" type="button" disabled>LOADING GARAGE</button>
+        <button id="start" class="primary" type="button" disabled><span>CASUAL DRIVE<small>FREE DRIVE · ADJUSTABLE TRAFFIC</small></span></button>
         <button id="cash-start" class="primary cash-button" type="button" disabled><span>CASH RUN<small>$1,000 / MI · 75% TRAFFIC</small></span></button>
         <button id="online-start" class="primary online-button" type="button" disabled><span>DRIVE WITH FRIENDS<small>PRIVATE ROOMS · 2–4 DRIVERS</small></span></button>
         <button id="cash-hard-start" class="primary cash-button hard-button" type="button" disabled><span>HARD CASH RUN<small>$2,000 / MI · 95% TRAFFIC · MANUAL</small></span></button>
       </div>
-      <p class="cash-instructions">Cash runs pay from mile 2. Take a cash-out ramp before your tenth collision.</p>
+      <p class="cash-instructions">Cash runs pay from mile 2. Reach a payout ramp before your tenth hit.</p>
       <p id="loading-error" role="alert" hidden></p>
       <div class="menu-record"><span>PERSONAL BEST</span><strong id="menu-best">—</strong><span>BANK</span><strong id="menu-bank">$0</strong></div>
     </div>
@@ -132,13 +132,9 @@
     <div class="dialog">
       <div class="eyebrow"><span></span> <b id="pause-kicker">RUN ON HOLD</b></div>
       <h2 id="pause-title">PAUSED</h2>
-      <div class="traffic-setting" id="traffic-settings">
-        <div><label for="traffic-density">Traffic density</label><output id="traffic-density-value" for="traffic-density">75%</output></div>
-        <input id="traffic-density" type="range" min="0" max="100" step="1" value="75" aria-describedby="traffic-density-help">
-        <small id="traffic-density-help">90–100% packs the road with traffic around 50 mph.</small>
-      </div>
       <p class="locked-traffic" id="locked-traffic" hidden></p>
       <button class="primary" id="resume" type="button">RESUME <i aria-hidden="true"></i></button>
+      <button class="secondary" id="settings-pause" type="button">SETTINGS</button>
       <button class="secondary" id="restart" type="button">RESTART RUN</button>
       <button class="secondary" id="leave" type="button">MAIN MENU</button>
     </div>
@@ -155,6 +151,64 @@
       <button class="secondary" id="back" type="button">MAIN MENU</button>
     </div>
   </section>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button class="secondary" id="settings-reset" type="button">Reset defaults</button>
+    </div>
+    <form method="dialog">
+      <fieldset>
+        <legend>Audio</legend>
+        <div class="settings-row range-setting">
+          <label for="master-volume">Master volume</label>
+          <output id="master-volume-value" for="master-volume">100%</output>
+          <input id="master-volume" name="volume" type="range" min="0" max="100" step="1" value="100">
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Display</legend>
+        <div class="settings-row">
+          <label for="settings-graphics">Graphics</label>
+          <select id="settings-graphics" name="graphics" aria-describedby="graphics-help">
+            <option value="performance">Performance</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="high">High</option>
+          </select>
+          <small id="graphics-help">Performance lowers resolution and simplifies glass effects.</small>
+        </div>
+        <div class="settings-row">
+          <label for="settings-motion">Camera motion</label>
+          <select id="settings-motion" name="motion">
+            <option value="full">Full</option>
+            <option value="reduced">Reduced</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <label for="settings-hud">HUD</label>
+          <select id="settings-hud" name="hud-layout" aria-describedby="hud-help">
+            <option value="full">Full</option>
+            <option value="minimal">Minimal</option>
+          </select>
+          <small id="hud-help">Minimal hides the exit list and control hints.</small>
+        </div>
+        <div class="settings-row">
+          <label for="settings-mirrors">Side mirrors</label>
+          <input id="settings-mirrors" name="mirrors" type="checkbox" checked>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Driving</legend>
+        <div class="settings-row range-setting">
+          <label for="traffic-density">Casual traffic density</label>
+          <output id="traffic-density-value" for="traffic-density">75%</output>
+          <input id="traffic-density" name="traffic-density" type="range" min="0" max="100" step="1" value="75" aria-describedby="traffic-density-help">
+          <small id="traffic-density-help">90–100% packs the road with traffic around 50 mph.</small>
+        </div>
+        <p id="settings-traffic-lock" hidden></p>
+      </fieldset>
+      <button class="primary settings-done" value="done" autofocus>Done</button>
+    </form>
+  </dialog>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

@@ -41,7 +41,9 @@ silver = material('Brushed dark aluminum', (.23, .27, .32), .36, .7)
 buttons = material('Black glass', (.013, .019, .028), .23, .18)
 rubber = material('Switch rubber', (.024, .031, .041), .58)
 light = material('Cabin ambient strip', (.016, .105, .152), .34, glow=1.6)
-thread = material('Dark red stitch', (.28, .032, .043), .78)
+thread = material('Burgundy stitch', (.23, .041, .058), .78)
+edge = material('Graphite accent', (.088, .103, .126), .34, .45)
+inset = material('Recessed trim', (.010, .014, .021), .62)
 
 
 def empty(name, position, parent=None):
@@ -124,7 +126,11 @@ box('Contrast trim', (.61, -.525, -1.005), (2.79, .091, .037), carbon, .016)
 box('Console bridge', (.44, -.825, -.975), (.41, .44, .36), lower, .105, -21)
 box('Passenger trim', (1.25, -.592, -1.003), (1.24, .065, .018), carbon, .012)
 box('Passenger glovebox', (1.40, -.726, -.934), (1.16, .197, .078), lower, .041)
-box('Passenger glovebox latch', (1.37, -.700, -.891), (.18, .014, .012), silver, .004)
+box('Passenger glovebox latch', (1.37, -.700, -.891), (.18, .014, .012), edge, .004)
+box('Passenger trim recess', (1.28, -.588, -.986), (1.20, .050, .020), inset, .011)
+box('Satin dash inlay', (1.28, -.589, -.973), (1.14, .024, .012), edge, .006)
+pipe('Passenger upper dash piping', [(.77,-.522,-1.016),(1.13,-.515,-1.026),
+     (1.49,-.505,-1.055),(1.79,-.499,-1.104)], .0024, edge, smooth_path=True)
 box('Passenger dash end', (1.93, -.572, -1.20), (.52, .289, .65), leather, .088, -8)
 box('Driver dash end', (-1.19, -.620, -1.30), (.58, .255, .67), leather, .068, -5)
 pipe('Dashboard light blade', [(-.97,-.515,-1.09),(-.76,-.535,-1.002),(-.39,-.558,-.988),
@@ -223,6 +229,15 @@ for column, side in enumerate((-1, 1)):
     lower_front, upper_front = windshield[0][column], front_roof[column]
     upper_rear = (upper_front[0]+side*.084,.553,.46)
     lower_rear = (lower_front[0]+side*.076,-.505,.48)
+    belt_x=lower_front[0]-side*.077
+    box(label+' padded door pull', (belt_x,-.698,-.56), (.105,.074,.44), soft, .027)
+    box(label+' door handle pocket', (belt_x-side*.053,-.644,-.76), (.029,.047,.192), inset, .012)
+    pipe(label+' satin door release', [(belt_x-side*.064,-.644,-.833),
+         (belt_x-side*.069,-.634,-.780),(belt_x-side*.064,-.643,-.708)], .0065, edge, sides=2)
+    for n in range(15):
+        z = -.83+n*.019
+        pipe(label+' armrest stitching', [(belt_x-side*.052,-.657,z),
+             (belt_x-side*.052,-.657,z+.009)], .00095, thread, sides=0)
     if side > 0:
         box('Passenger door armrest', (1.43,-.671,-.52), (.28,.103,.91), soft, .033)
         pipe('Passenger door light', [(1.32,-.587,-1.16),(1.43,-.563,-.66),(1.50,-.542,.14)],
@@ -255,12 +270,18 @@ for n in range(72):
     pipe('Dash stitching', [(x,-.472,z),(x+.012,-.474,z+.001)], .00115, thread, sides=0)
 
 # Freestanding instrument display and the driver-oriented portrait screen.
-box('Instrument cluster case', (-.204,-.230,-1.272), (.445,.199,.066), lower, .025, 5)
-box('Instrument cluster frame', (-.204,-.230,-1.232), (.426,.181,.023), silver, .018, 5)
-driver_screen = empty('DriverDisplay', (-.204,-.230,-1.215), shell)
+box('Cluster dash mount', (-.246,-.345,-1.315), (.194,.248,.089), lower, .024, 5)
+box('Instrument cluster case', (-.246,-.155,-1.272), (.445,.199,.066), lower, .025, 5)
+box('Instrument cluster frame', (-.246,-.155,-1.232), (.426,.181,.023), edge, .018, 5)
+box('Instrument hood', (-.246,-.058,-1.205), (.441,.032,.129), soft, .015, 5)
+driver_screen = empty('DriverDisplay', (-.246,-.155,-1.215), shell)
 driver_screen.rotation_euler.x = radians(5)
 box('Portrait console case', (.437,-.586,-.891), (.331,.468,.072), lower, .033, -20)
-box('Portrait console frame', (.437,-.576,-.854), (.308,.439,.029), silver, .028, -20)
+box('Portrait console frame', (.437,-.576,-.854), (.308,.439,.029), edge, .028, -20)
+box('Console control bezel', (.437,-.803,-.786), (.305,.051,.025), inset, .013, -20)
+for i in range(5):
+    box('Console key', (.437+(i-2)*.044,-.798,-.770), (.034,.019,.009), buttons, .005, -20)
+box('Console center marker', (.437,-.797,-.762), (.010,.002,.002), thread, .00065, -20)
 console_screen = empty('ConsoleDisplay', (.437,-.571,-.829), shell)
 console_screen.rotation_euler.x = radians(-20)
 
@@ -299,7 +320,12 @@ for obj in list(shell.children):
 pipe('Lower spoke', [(0,-.039,.011),(0,-.133,.004),(0,-.179,-.004)], .022, silver, wheel)
 cylinder('Leather horn pad', (0,-.013,.042), .066, .064, soft, wheel)
 cylinder('Horn pad inset', (0,-.013,.078), .036, .007, carbon, wheel)
-box('Horn pad accent', (0,-.015,.084), (.029,.005,.005), silver, .002, parent=wheel)
+for i, size in enumerate((.014,.011,.008)):
+    box('Horn pad detail', ((i-1)*.013,-.015,.084), (size,.005,.004), silver, .0014,
+        parent=wheel)
+for side in (-1,1):
+    box('Lower spoke accent', (side*.013,-.134,.025), (.005,.039,.006), edge, .002,
+        parent=wheel)
 
 
 def join_for_export():

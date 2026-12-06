@@ -33,7 +33,10 @@ function oscillator(ctx,waveform,output,frequency=15) {
 }
 
 export class EngineAudio {
-  constructor(enabled) { this.enabled=enabled; }
+  constructor(enabled) {
+    this.enabled=enabled;
+    this.volume=1;
+  }
 
   async unlock() {
     if(!this.enabled) return;
@@ -111,7 +114,7 @@ export class EngineAudio {
     const cycle=(rpm+idleFlutter)/120;
     const smooth=(param,value,time=.055)=>param.setTargetAtTime(value,t,time);
 
-    smooth(this.master.gain,.8,.05);
+    smooth(this.master.gain,.8*this.volume,.05);
     for(const layer of [this.exhaust,this.intake,this.mechanical]) {
       smooth(layer.source.frequency,cycle, sinceShift<.19 ? .028 : .045);
     }

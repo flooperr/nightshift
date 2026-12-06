@@ -1,7 +1,7 @@
 export const DRIVER_SEAT_X = -.43;
 export const COCKPIT_PULLBACK = .14;
 
-export const cockpitFov = (speedRatio,motion) => 64 + 12*speedRatio + 1.35*motion;
+export const cockpitFov = (speedRatio,motion,motionScale=1) => 64 + 12*speedRatio*motionScale + 1.35*motion;
 
 // Keep the freeway ahead in view while still giving steering some visual weight.
 const MAX_STEER_VIEW = .18;

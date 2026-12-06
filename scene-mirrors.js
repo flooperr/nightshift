@@ -50,9 +50,9 @@ export class SceneMirrors {
     this.screen.add(quad);
   }
 
-  draw(scene, exteriorTransform, time, force) {
+  draw(scene, exteriorTransform, time, force, hz=30) {
     const renderer = this.renderer;
-    if (force || time-this.lastFrame>=1/30) {
+    if (force || time-this.lastFrame>=1/hz) {
       const bounds = renderer.domElement.getBoundingClientRect();
       let rendered = false;
       for (const {frame,side,camera,target,viewport} of this.views) {

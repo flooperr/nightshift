@@ -1,6 +1,8 @@
 import { currentHighway, remainingDistance, routeFrame, ROUTE_EXITS } from './route.js';
 import { REDLINE_RPM } from './transmission.js';
-import { speedInMph } from './units.js';
+import { distanceInMiles, speedInMph } from './units.js';
+
+const ink='#080e17', surface='#101c2a', line='#2b4054', muted='#a0b6c7', white='#ecf5ff', red='#ff657a';
 
 function display(width,height) {
   const canvas=document.createElement('canvas');
@@ -9,23 +11,40 @@ function display(width,height) {
   return canvas.getContext('2d');
 }
 
+function text(ctx,value,x,y,size,color=white,align='left',weight=600,maxWidth) {
+  ctx.font=weight+' '+size+'px system-ui, sans-serif';
+  ctx.textAlign=align;
+  ctx.fillStyle=color;
+  ctx.fillText(value,x,y,maxWidth);
+}
+
+function card(ctx,x,y,w,h,r,color) {
+  ctx.beginPath();
+  ctx.roundRect(x,y,w,h,r);
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+
 export function createCockpitDisplays(accent) {
   const cluster=display(512,212);
   const console=display(320,460);
   let previousCluster,previousConsole;
+  let lastExitIndex=0;
   return {
     driverCanvas:cluster.canvas,consoleCanvas:console.canvas,
     update(drive,rpm=850) {
       const speed=speedInMph(drive.speed);
-      const tach=Math.round(rpm/50);
-      const clusterKey=[speed,drive.gear,tach].join('/');
-      const routeStep=Math.floor(drive.distance/16);
-      const next=ROUTE_EXITS.find(exit=>exit.distance>drive.distance);
-      const consoleKey=[routeStep,currentHighway(drive.distance),next?.number].join('/');
+      const tach=Math.round(rpm/100)*100;
+      const distance=distanceInMiles(drive.distance);
+      const clusterKey=[speed,drive.gear,tach,distance,drive.automatic].join('/');
+      while(lastExitIndex>0 && ROUTE_EXITS[lastExitIndex-1].distance>drive.distance) lastExitIndex--;
+      while(lastExitIndex<ROUTE_EXITS.length && ROUTE_EXITS[lastExitIndex].distance<=drive.distance) lastExitIndex++;
+      const next=ROUTE_EXITS[lastExitIndex];
+      const consoleKey=[Math.floor(drive.distance/12),currentHighway(drive.distance),lastExitIndex].join('/');
       const clusterChanged=clusterKey!==previousCluster;
       const consoleChanged=consoleKey!==previousConsole;
       if(clusterChanged) {
-        drawCluster(cluster,accent,speed,drive.gear,tach*50);
+        drawCluster(cluster,accent,speed,drive.gear,tach,distance,drive.automatic);
         previousCluster=clusterKey;
       }
       if(consoleChanged) {
@@ -37,50 +56,80 @@ export function createCockpitDisplays(accent) {
   };
 }
 
-function drawCluster(ctx,accent,speed,gear,rpm) {
-  ctx.fillStyle='#080f1a';ctx.fillRect(0,0,512,212);
-  const background=ctx.createLinearGradient(0,0,0,212);
-  background.addColorStop(0,'#15273a');background.addColorStop(.6,'#0a111d');
-  ctx.fillStyle=background;ctx.fillRect(8,8,496,196);
-  ctx.textAlign='center';
-  ctx.fillStyle='#8fa9bc';ctx.font='600 17px sans-serif';
-  ctx.fillText('NIGHTSHIFT',256,30);
-  ctx.fillText('MPH',106,154);
-  ctx.fillText('GEAR',409,154);
-  ctx.fillStyle='#f0f7fb';ctx.font='bold 76px sans-serif';
-  ctx.fillText(String(speed),106,123);
-  ctx.font='bold 55px sans-serif';ctx.fillText(String(gear),409,123);
-  ctx.strokeStyle='#253d54';ctx.lineWidth=9;
-  const start=.8*Math.PI,end=2.2*Math.PI;
-  ctx.beginPath();ctx.arc(256,119,55,start,end);ctx.stroke();
-  ctx.strokeStyle=rpm>=REDLINE_RPM?'#ff607f':accent;
-  ctx.beginPath();ctx.arc(256,119,55,start,start+(end-start)*Math.min(1,rpm/REDLINE_RPM));ctx.stroke();
-  ctx.fillStyle='#d2e5ef';ctx.font='600 24px sans-serif';ctx.fillText(rpm,256,121);
-  ctx.font='14px sans-serif';ctx.fillText('RPM',256,143);
-  ctx.fillStyle=accent;ctx.fillRect(42,181,428,2);
+function drawCluster(ctx,accent,speed,gear,rpm,distance,automatic) {
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,512,212);
+  card(ctx,6,6,500,200,15,'#111d2b');
+  card(ctx,10,10,492,192,12,ink);
+  const width=448, left=32;
+  ctx.fillStyle=surface;
+  ctx.fillRect(left,32,width,10);
+  const max=8000;
+  const hot=REDLINE_RPM/max*width;
+  ctx.fillStyle='#542537';
+  ctx.fillRect(left+hot,32,width-hot,10);
+  ctx.fillStyle=rpm>=REDLINE_RPM ? red : accent;
+  ctx.fillRect(left,32,Math.min(width,width*rpm/max),10);
+  for(let tick=0;tick<=8;tick++) {
+    const x=left+tick*width/8;
+    ctx.fillStyle=tick===8 ? red : line;
+    ctx.fillRect(x-1,31,2,15);
+    text(ctx,String(tick),x,63,13,tick===8?red:muted,'center');
+  }
+
+  text(ctx,distance,34,137,25);
+  text(ctx,'TRIP MI',34,160,12,muted);
+  text(ctx,String(speed),256,146,72,white,'center',750);
+  text(ctx,'MPH',256,168,15,muted,'center');
+  card(ctx,375,87,105,95,9,surface);
+  text(ctx,String(gear),427,144,52,white,'center',700);
+  text(ctx,automatic?'AUTO':'MANUAL',427,165,12,accent,'center');
+  ctx.fillStyle=line;
+  ctx.fillRect(32,187,width,1);
 }
 
 function drawConsole(ctx,accent,distance,exit) {
-  ctx.fillStyle='#08111d';ctx.fillRect(0,0,320,460);
-  ctx.fillStyle='#122033';ctx.fillRect(0,0,320,64);
-  ctx.fillStyle='#e2f0f8';ctx.font='600 22px sans-serif';ctx.fillText(currentHighway(distance),20,39);
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,320,460);
+  card(ctx,12,12,296,436,15,'#101c2a');
+  text(ctx,currentHighway(distance),28,49,22,white,'left',750);
   if(exit) {
-    ctx.fillStyle='#15263b';ctx.fillRect(16,73,288,78);
-    ctx.font='600 17px sans-serif';ctx.fillStyle=accent;
-    const number=exit.number?'EXIT '+exit.number:'';
-    ctx.fillText(number,30,102);
-    ctx.textAlign='right';ctx.fillText(remainingDistance(exit.distance-distance),290,102);
-    ctx.textAlign='left';ctx.fillStyle='#edf8ff';ctx.font='600 20px sans-serif';
-    ctx.fillText(exit.name,30,132,257);
+    text(ctx,exit.number?'EXIT '+exit.number:'NEXT EXIT',28,81,15,accent);
+    text(ctx,remainingDistance(exit.distance-distance),292,81,15,muted,'right');
+    text(ctx,exit.name,28,111,22,white,'left',700,264);
+  } else {
+    text(ctx,'Route complete',28,93,20);
   }
+  card(ctx,25,130,270,302,11,'#0b1521');
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(25,130,270,302,11);
+  ctx.clip();
+  ctx.strokeStyle='#1b2b3d';
+  ctx.lineWidth=1;
+  ctx.beginPath();
+  for(let x=40;x<300;x+=21){ctx.moveTo(x,130);ctx.lineTo(x,432);}
+  for(let y=141;y<432;y+=21){ctx.moveTo(25,y);ctx.lineTo(295,y);}
+  ctx.stroke();
   const route=routeFrame(distance);
-  const path=[];
-  for(let d=-35;d<=380;d+=20) {
-    path.push([Math.max(28,Math.min(292,160+route.point(0,d).x*.58)),307-d*.35]);
+  ctx.beginPath();
+  for(let d=-95;d<=650;d+=20) {
+    const x=160+route.point(0,d).x*.92;
+    const y=334-d*.38;
+    if(d===-95) ctx.moveTo(x,y);
+    else ctx.lineTo(x,y);
   }
-  ctx.beginPath();path.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
-  ctx.strokeStyle='#245070';ctx.lineWidth=15;ctx.lineJoin='round';ctx.stroke();
-  ctx.strokeStyle=accent;ctx.lineWidth=5;ctx.stroke();
-  ctx.fillStyle='#f1f8ff';ctx.beginPath();
-  ctx.moveTo(160,295);ctx.lineTo(152,316);ctx.lineTo(160,312);ctx.lineTo(168,316);ctx.closePath();ctx.fill();
+  ctx.lineJoin='round';
+  ctx.lineWidth=16;
+  ctx.strokeStyle='#27425d';
+  ctx.stroke();
+  ctx.lineWidth=5;
+  ctx.strokeStyle=accent;
+  ctx.stroke();
+  ctx.fillStyle=white;
+  ctx.beginPath();
+  ctx.moveTo(160,318);ctx.lineTo(150,342);ctx.lineTo(160,338);ctx.lineTo(170,342);ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }

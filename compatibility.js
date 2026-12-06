@@ -26,8 +26,15 @@ export class CompatibilityWorld {
     this.resize();
   }
 
+  setQuality(quality) {
+    if(this.quality===quality) return;
+    this.quality=quality;
+    this.resize();
+  }
+
   resize() {
-    const dpr=Math.min(devicePixelRatio,1.25);
+    const limit={performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
+    const dpr=Math.min(devicePixelRatio,limit);
     this.w=this.canvas.clientWidth||innerWidth;
     this.h=this.canvas.clientHeight||innerHeight;
     this.canvas.width=Math.round(this.w*dpr);
@@ -76,7 +83,7 @@ export class CompatibilityWorld {
 
   draw(drive,options,dt,time) {
     const menu=options.mode==='menu';
-    const sharp=drive.runMode==='online';
+    const sharp=drive.runMode==='online' || options.graphics==='performance';
     const c=this.ctx,w=this.w,h=this.h;
     const speed=drive.speed/MAX_SPEED;
     this.route=routeFrame(drive.distance);
@@ -88,8 +95,8 @@ export class CompatibilityWorld {
     this.eye=ease(this.eye,seatX,options.snap?1000:8,dt);
     this.eyeHeight=1.235;
     this.cameraBack=.30*seatCos+DRIVER_SEAT_X*seatSin;
-    this.lens=h/(2*Math.tan(cockpitFov(speed,options.driveMotion)*Math.PI/360));
-    this.horizon=h*(.48+options.driveMotion*.006)+Math.sin(time*58)*this.kick*17;
+    this.lens=h/(2*Math.tan(cockpitFov(speed,options.driveMotion,options.motionScale)*Math.PI/360));
+    this.horizon=h*(.48+options.driveMotion*.006)+Math.sin(time*58)*this.kick*17*options.motionScale;
     const steerTarget=menu ? 0 : clamp(drive.vx,-10,10);
     this.cameraSteer=options.snap ? steerTarget : ease(this.cameraSteer,steerTarget,7,dt);
     this.vanish=w*.5-this.cameraSteer*.3;

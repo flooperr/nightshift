@@ -32,9 +32,9 @@ export class RearMirror extends CompatibilityWorld {
     return [WIDTH*.5+side*scale,HORIZON+(1.17-y)*scale,scale];
   }
 
-  draw(drive, time, force) {
+  draw(drive, time, force, hz=30) {
     const ctx = this.ctx;
-    if (!ctx || (!force && time - this.lastFrame < 1/30)) return;
+    if (!ctx || (!force && time - this.lastFrame < 1/hz)) return;
     this.lastFrame = time;
     this.route = routeFrame(drive.distance);
     const yaw = -drive.heading;

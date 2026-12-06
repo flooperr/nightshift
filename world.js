@@ -475,6 +475,16 @@ export class World {
     this.scene.add(...this.roadside);
   }
 
+  setQuality(quality) {
+    if(this.quality===quality) return;
+    this.quality=quality;
+    const limit={performance:.82,balanced:1.25,high:1.75}[quality];
+    this.maxDpr=Math.min(window.devicePixelRatio,limit);
+    this.dpr=this.maxDpr;
+    this.frames=this.time=0;
+    this.resize();
+  }
+
   resize() {
     const w=this.canvas.clientWidth || window.innerWidth;
     const h=this.canvas.clientHeight || window.innerHeight;
@@ -593,19 +603,19 @@ export class World {
     this.cameraSteer=options.snap ? steerTarget : ease(this.cameraSteer,steerTarget,7,dt);
     const heading=drive.heading;
     const cameraX=drive.x+DRIVER_SEAT_X*Math.cos(heading)-.30*Math.sin(heading);
-    const targetFov=cockpitFov(fastest,options.driveMotion);
+    const targetFov=cockpitFov(fastest,options.driveMotion,options.motionScale);
     const position=this.camera.position;
     const snap=options.snap?1e4:5.6;
     position.x=ease(position.x,cameraX,options.snap?1e4:8,dt);
     position.y=ease(position.y,1.235,snap,dt);
     position.z=ease(position.z,.30*Math.cos(heading)+DRIVER_SEAT_X*Math.sin(heading),snap,dt);
     this.kick=Math.max(0,this.kick-dt*1.25);
-    const bumpX=Math.sin(clock*59)*this.kick*.19;
-    const bumpY=Math.cos(clock*47)*this.kick*.23;
+    const bumpX=Math.sin(clock*59)*this.kick*.19*options.motionScale;
+    const bumpY=Math.cos(clock*47)*this.kick*.23*options.motionScale;
     this.target.set(position.x+22*Math.sin(options.viewHeading)+bumpX,
       .36+bumpY+options.driveMotion*.16,position.z-22*Math.cos(options.viewHeading));
     this.camera.lookAt(this.target);
-    this.camera.rotateZ(-this.cameraSteer*.001 + this.kick*Math.sin(clock*52)*.027);
+    this.camera.rotateZ(-this.cameraSteer*.001 + this.kick*Math.sin(clock*52)*.027*options.motionScale);
     this.camera.fov=ease(this.camera.fov,targetFov,snap,dt);
     this.camera.updateProjectionMatrix();
     this.cockpit.wheel.rotation.z=options.wheelAngle;
@@ -654,13 +664,13 @@ export class World {
       attr.setXYZ(2*i+1,x+.11,y-.21,z+.55+fastest*.9);
     }
     attr.needsUpdate=true;
-    const sharp=drive.runMode==='online';
+    const sharp=drive.runMode==='online' || options.graphics==='performance';
     this.lightFlares.material.opacity=sharp?.36:.66;
     this.reflections.material.opacity=sharp?.23:.48;
     this.setVehicles(drive,demo,frame);
     this.renderCabin(sharp);
-    if(options.mode==='playing' || options.mode==='paused') {
-      this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap);
+    if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
+      this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap,options.graphics==='performance'?20:30);
     }
     if(options.mode==='playing' && dt>0) this.adapt(dt);
   }
