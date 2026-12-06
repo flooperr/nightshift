@@ -231,10 +231,10 @@ body[data-hud="minimal"] :is(.route-hud,.controls-guide){display:none}
   .settings-head{padding-block:13px}
 }
 
-body[data-renderer="ultra"] .vignette,
-body[data-renderer="ultra"] .modal,
-body[data-renderer="ultra"] #settings::backdrop{backdrop-filter:none}
-body[data-renderer="ultra"] .vignette{display:none}
+body[data-graphics="ultra"] .vignette,
+body[data-graphics="ultra"] .modal,
+body[data-graphics="ultra"] #settings::backdrop{backdrop-filter:none}
+body[data-graphics="ultra"] .vignette{display:none}
 .top-actions .fps-counter{align-self:center;margin:0 2px 0 0;padding:4px 6px;
   background:#0a111edb;border-radius:3px;color:var(--soft);white-space:nowrap;
   font:500 10px/1.2 Space,monospace;font-variant-numeric:tabular-nums;pointer-events:none}

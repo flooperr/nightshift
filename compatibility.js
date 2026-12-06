@@ -4,8 +4,6 @@ import { cockpitFov, COCKPIT_PULLBACK, DRIVER_SEAT_X } from './cockpit-camera.js
 import { TRAFFIC_MODELS, trafficModel } from './traffic-visuals.js';
 import { FORK_DISTANCE, ROUTE_SIGNS, routeFrame } from './route.js';
 import { makeExitSign } from './route-signs.js';
-import { speedInMph } from './units.js';
-import { REDLINE_RPM } from './transmission.js';
 import { cashRampsNear, RAMP_HALF_WIDTH, rampCenter, rampEntrance, rampSign, freewayPoleX } from './cash-run.js';
 
 const rand=n=>((Math.sin(n*127.1+29.7)*43758.5453)%1+1)%1;
@@ -36,10 +34,10 @@ export class CompatibilityWorld {
   }
 
   resize() {
-    const limit={ultra:.52,performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
+    const limit={ultra:.68,performance:.8,balanced:1.25,high:1.65}[this.quality]??1.25;
     this.w=this.canvas.clientWidth||innerWidth;
     this.h=this.canvas.clientHeight||innerHeight;
-    const dpr=Math.min(devicePixelRatio,limit,this.quality==='ultra'?430/this.h:Infinity);
+    const dpr=Math.min(devicePixelRatio,limit,this.quality==='ultra'?520/this.h:Infinity);
     this.canvas.width=Math.round(this.w*dpr);
     this.canvas.height=Math.round(this.h*dpr);
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -74,7 +72,7 @@ export class CompatibilityWorld {
   }
 
   glow(x,y,r,color,stretch=1) {
-    if(r<2||!Number.isFinite(r)) return;
+    if(this.quality==='ultra'||r<2||!Number.isFinite(r)) return;
     const c=this.ctx;
     c.save();
     c.translate(x,y);c.scale(1,stretch);
@@ -161,50 +159,29 @@ export class CompatibilityWorld {
     }
     this.drawRoute(distance);
     this.drawCashSigns(distance,ramps);
-    if(ultra) {
-      const offset=menu?-13:0;
-      const visible=drive.traffic.filter(car=>car.s+offset>=2 && car.s+offset<405);
-      visible.sort((a,b)=>b.s-a.s);
-      for(const car of visible) this.drawUltraCar(car,car.s+offset);
-      this.glazeCabin(true,true);
-      this.dash(drive,options,true);
-      return;
-    }
     const cars=drive.traffic.filter(car=>car.s>start+4&&car.s<405)
       .map(car=>({x:car.x,z:car.s+(menu?-13:0),vx:car.vx,kind:trafficModel(car),
         scale:car.isFriend ? PLAYER_CAR_SCALE : 1,palette:car.color??palette[car.i%palette.length],blinker:trafficBlinker(car),braking:car.braking,sharp}));
     cars.sort((a,b)=>b.z-a.z).forEach(car=>this.car(car));
     c.strokeStyle='#a9c7ee36';c.lineWidth=.65;
     c.beginPath();
-    for(let i=0;i<64;i++){
+    for(let i=0;i<(ultra?0:64);i++){
       const a=(rand(i*2)+time*(.15+speed*.9))%1;
       const x=(rand(i)+a*.11)*w;
       const y=a*h;
       c.moveTo(x,y);c.lineTo(x+3+speed*5,y+5+a*11);
     }
     c.stroke();
-    this.glazeCabin(sharp);
-    this.dash(drive,options);
+    this.glazeCabin(sharp,ultra);
+    this.dash(drive,options,ultra);
   }
 
   drawSky(time,ultra) {
     const c=this.ctx,w=this.w,h=this.h;
-    if(ultra) {
-      c.fillStyle='#111a31';
-      c.fillRect(0,0,w,h);
-      c.fillStyle='#293044';
-      c.fillRect(0,this.horizon-3,w,8);
-      for(let i=0;i<18;i++) {
-        const height=h*(.023+rand(i+71)*.053);
-        c.fillStyle=i%2?'#29364d':'#222d42';
-        c.fillRect(w*i/17-w*.023,this.horizon-height,w*.044,height+3);
-      }
-      return;
-    }
     const sky=c.createLinearGradient(0,0,0,this.horizon+55);
     sky.addColorStop(0,'#080f22');sky.addColorStop(.55,'#17223c');sky.addColorStop(1,'#70647b');
     c.fillStyle=sky;c.fillRect(0,0,w,h);
-    for(let i=0;i<72;i++) {
+    for(let i=0;i<(ultra?36:72);i++) {
       const x=rand(i*59)*w,y=rand(i*67+19)*this.horizon;
       const radius=rand(i*53+3);
       c.fillStyle=i%3?'#adcaf484':'#d7e3feaa';
@@ -214,8 +191,8 @@ export class CompatibilityWorld {
     curtain.addColorStop(0,'#985ddd00');curtain.addColorStop(.27,'#8f56d23f');
     curtain.addColorStop(.73,'#49cdda46');curtain.addColorStop(1,'#49cdda00');
     c.save();
-    c.strokeStyle=curtain;c.lineWidth=h*.058;c.shadowColor='#4b77cc';c.shadowBlur=h*.027;
-    c.beginPath();c.moveTo(0,h*.285);c.bezierCurveTo(w*.35,h*.38,w*.6,h*(.14+Math.sin(time*.3)*.025),w,h*.225);c.stroke();
+    c.strokeStyle=curtain;c.lineWidth=h*.058;c.shadowColor='#4b77cc';c.shadowBlur=ultra?0:h*.027;
+    c.beginPath();c.moveTo(0,h*.285);c.bezierCurveTo(w*.35,h*.38,w*.6,h*(.14+Math.sin(ultra?0:time*.3)*.025),w,h*.225);c.stroke();
     c.restore();
     c.save();
     c.globalAlpha=.36;
@@ -247,7 +224,7 @@ export class CompatibilityWorld {
       c.beginPath();c.ellipse(0,0,planetR*r,planetR*r*.27,0,0,Math.PI);c.stroke();
     }
     c.restore();
-    for(let i=0;i<2;i++){
+    for(let i=0;i<(ultra?0:2);i++){
       const phase=(time*(.035+i*.007)+.34+i*.41)%1;
       const x=w*phase,y=h*(.27-i*.12-phase*.07);
       c.strokeStyle=i?'#d68ad9ad':'#9cdfffbd';c.lineWidth=1;
@@ -255,8 +232,8 @@ export class CompatibilityWorld {
       this.glow(x,y,7,'#bed8ff94',.75);
     }
     for(let row=0;row<2;row++){
-      for(let i=0;i<37;i++){
-        const x=(i/35)*w-20-(this.eye*.48)*(row+1), width=w*.044*rand(i+436+row)+8;
+      for(let i=0;i<(ultra?25:37);i++){
+        const x=(i/(ultra?23:35))*w-20-(this.eye*.48)*(row+1), width=w*.044*rand(i+436+row)+8;
         const height=(h*.021+rand(i*59+row)*h*.095)*(row?.83:1);
         const y=this.horizon-height+4+row*7;
         c.fillStyle=row?'#182334':'#2a3147';c.fillRect(x,y,width,height+10);
@@ -264,7 +241,7 @@ export class CompatibilityWorld {
         c.fillStyle=row?trim:'#35425a';c.fillRect(x-1,y,width+2,Math.max(1,h*.0025));
         if(row&&i%3===1) c.fillRect(x+width*.77,y+2,1.4,height*.9);
         c.fillRect(x+width*.2,y-height*.11,width*.5,height*.12);
-        for(let j=0;j<7;j++){
+        for(let j=0;j<(ultra?3:7);j++){
           if(rand(i*13+j+row)<.38) continue;
           c.fillStyle=j%4?'#7784a2':'#c39572';
           c.fillRect(x+4+(j%2)*5,y+5+Math.floor(j/2)*5,2.2,1.2);
@@ -288,27 +265,6 @@ export class CompatibilityWorld {
       const tile=i+Math.floor(distance/5.4);
       const width=.25+rand(tile*4+17)*1.6;
       this.quad(x-width,x+width,.009,z,z+2+rand(tile+19)*3,'#7b91b014');
-    }
-  }
-
-  drawUltraCar(car,s) {
-    const c=this.ctx;
-    const {width,deck,roof,length}=TRAFFIC_MODELS[trafficModel(car)];
-    const scale=car.isFriend?PLAYER_CAR_SCALE:1;
-    const [x,y,k]=this.at(car.x,.03,Math.max(2,s-length*scale));
-    const px=k*scale;
-    const halfWidth=width*px;
-    if(x+halfWidth<0 || x-halfWidth>this.w || px<.8) return;
-    const color=car.color??palette[car.i%palette.length];
-    const top=y-deck*px;
-    c.fillStyle=color;
-    c.fillRect(x-halfWidth,top,halfWidth*2,(deck-.15)*px);
-    this.polygon([[x-halfWidth*.80,top],[x-halfWidth*.56,y-roof*px],
-      [x+halfWidth*.56,y-roof*px],[x+halfWidth*.80,top]],'#24364b');
-    const blinker=trafficBlinker(car);
-    for(const side of [-1,1]) {
-      c.fillStyle=blinker===side?'#ffc354':car.braking?'#ff7681':'#ee385a';
-      c.fillRect(x+side*halfWidth*.69-px*.20,top+px*.07,px*.40,Math.max(px*.075,.8));
     }
   }
 
@@ -546,10 +502,8 @@ export class CompatibilityWorld {
 
   dash(drive,options,ultra=false) {
     const c=this.ctx,w=this.w,h=this.h;
-    if(!ultra) {
-      this.cockpitDisplay??=createCockpitDisplays(this.accent);
-      this.cockpitDisplay.update(drive,options.mode==='menu' ? 850 : options.rpm);
-    }
+    this.cockpitDisplay??=createCockpitDisplays(this.accent);
+    this.cockpitDisplay.update(drive,options.mode==='menu'?850:options.rpm);
     const cabin='#2f81a7';
     const dash=c.createLinearGradient(0,h*.7,0,h);
     dash.addColorStop(0,'#272f3b');dash.addColorStop(.26,'#10141c');dash.addColorStop(.76,'#080b11');dash.addColorStop(1,'#04060a');
@@ -564,36 +518,23 @@ export class CompatibilityWorld {
       const warmth=Math.round(Math.exp(-lampDistance*lampDistance/165)*64);
       this.glow(w*.47,h*.71,w*.43,'#acdffc'+warmth.toString(16).padStart(2,'0'),.23);
       c.restore();
-      const litColor=c.createLinearGradient(0,h*.75,0,h*.83);
-      litColor.addColorStop(0,cabin);litColor.addColorStop(.55,'#acdffc');litColor.addColorStop(1,cabin);
-      c.strokeStyle=litColor;c.lineWidth=Math.max(1,h*.0041);
-      c.shadowColor=cabin;c.shadowBlur=h*.015;
-      c.beginPath();c.moveTo(0,h*.788);c.bezierCurveTo(w*.43,h*.728,w*.77,h*.779,w,h*.746);c.stroke();c.shadowBlur=0;
     }
+    const litColor=c.createLinearGradient(0,h*.75,0,h*.83);
+    litColor.addColorStop(0,cabin);litColor.addColorStop(.55,'#acdffc');litColor.addColorStop(1,cabin);
+    c.strokeStyle=litColor;c.lineWidth=Math.max(1,h*.0041);
+    c.shadowColor=cabin;c.shadowBlur=ultra?0:h*.015;
+    c.beginPath();c.moveTo(0,h*.788);c.bezierCurveTo(w*.43,h*.728,w*.77,h*.779,w,h*.746);c.stroke();c.shadowBlur=0;
     const clusterW=Math.min(.23*w,.26*h);
     const clusterCenter=w*.405,clusterY=h*.735;
     const clusterX=clusterCenter-clusterW/2;
     this.polygon([[clusterX-15,clusterY+4],[clusterX-7,clusterY-10],[clusterX+clusterW+8,clusterY-10],
       [clusterX+clusterW+17,clusterY+5],[clusterX+clusterW+8,clusterY+clusterW*.415+5],
       [clusterX-7,clusterY+clusterW*.415+5]],'#0b121c');
-    if(ultra) {
-      const rpm=options.rpm;
-      const top=clusterY+clusterW*.068, bar=clusterW*.54;
-      c.fillStyle='#2b4054';
-      c.fillRect(clusterCenter-bar*.5,top,bar,Math.max(2,clusterW*.02));
-      c.fillStyle=rpm>=REDLINE_RPM?'#ff657a':this.accent;
-      c.fillRect(clusterCenter-bar*.5,top,bar*clamp(rpm/REDLINE_RPM,0,1),Math.max(2,clusterW*.02));
-      c.fillStyle='#ecf5ff';c.textAlign='center';c.font='600 '+Math.round(clusterW*.13)+'px system-ui';
-      c.fillText(speedInMph(drive.speed),clusterCenter-clusterW*.07,clusterY+clusterW*.245);
-      c.fillText(drive.gear,clusterCenter+clusterW*.27,clusterY+clusterW*.245);
-    } else {
-      c.drawImage(this.cockpitDisplay.driverCanvas,clusterX,clusterY,clusterW,clusterW*.415);
-
-      const screenW=Math.min(w*.17,h*.128),screenH=screenW*1.36;
-      const screenX=w*.65-screenW/2,screenY=h*.777;
-      c.fillStyle='#657786';c.fillRect(screenX-2,screenY-2,screenW+4,screenH+4);
-      c.drawImage(this.cockpitDisplay.consoleCanvas,screenX,screenY,screenW,screenH);
-    }
+    c.drawImage(this.cockpitDisplay.driverCanvas,clusterX,clusterY,clusterW,clusterW*.415);
+    const screenW=Math.min(w*.17,h*.128),screenH=screenW*1.36;
+    const screenX=w*.65-screenW/2,screenY=h*.777;
+    c.fillStyle='#657786';c.fillRect(screenX-2,screenY-2,screenW+4,screenH+4);
+    c.drawImage(this.cockpitDisplay.consoleCanvas,screenX,screenY,screenW,screenH);
     const wheelScale=.86/(.86+COCKPIT_PULLBACK);
     const radius=Math.min(w*.188,h*.188)*wheelScale;
     const wheelCenterY=clusterY+clusterW*.435;

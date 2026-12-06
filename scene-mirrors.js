@@ -50,6 +50,11 @@ export class SceneMirrors {
     this.screen.add(quad);
   }
 
+  setReduced(reduced) {
+    for(const {target} of this.views) target.setSize(reduced?160:384,reduced?66:158);
+    this.lastFrame=-Infinity;
+  }
+
   draw(scene, exteriorTransform, time, force, hz=30) {
     const renderer = this.renderer;
     if (force || time-this.lastFrame>=1/hz) {

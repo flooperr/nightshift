@@ -68,9 +68,7 @@ const settings=connectSettings(settingsDialog,prefs,values=>{
   const graphicsChanged=options.graphics!==values.graphics;
   options.graphics=values.graphics;
   options.motionScale=values.motion==='reduced' ? .22 : 1;
-  const ultra=values.graphics==='ultra';
-  options.showMirrors=values.mirrors && !ultra;
-  $('settings-mirrors').disabled=ultra;
+  options.showMirrors=values.mirrors;
   document.body.dataset.hud=values['hud-layout'];
   for(const canvas of mirrorFrames) canvas.parentElement.hidden=!options.showMirrors;
   if(world && graphicsChanged) selectRenderer();
@@ -516,7 +514,11 @@ function frame(ms) {
     world.draw(viewDrive,menu && options.mode==='lobby' ? {...options,mode:'menu'} : options,dt,elapsed);
     if(world===compatibilityWorld && options.showMirrors && (playing || options.mode==='paused')) {
       rearMirrors??=mirrorFrames.map((canvas,i)=>new RearMirror(canvas,i===0?-1:1));
-      for(const mirror of rearMirrors) mirror.draw(drive,elapsed,options.snap,options.graphics==='performance'?20:30);
+      const mirrorRate=options.graphics==='ultra'?10:options.graphics==='performance'?20:30;
+      for(const mirror of rearMirrors) {
+        mirror.quality=options.graphics;
+        mirror.draw(drive,elapsed,options.snap,mirrorRate);
+      }
     }
     options.snap=false;
   }
@@ -528,6 +530,7 @@ function activateRenderer(renderer,kind) {
   $('world').hidden=kind!=='webgl';
   $('world-2d').hidden=kind==='webgl';
   document.body.dataset.renderer=kind;
+  document.body.dataset.graphics=options.graphics;
   world.setQuality(options.graphics);
   world.resize();
   options.snap=true;
@@ -549,10 +552,6 @@ async function loadWebGLRenderer() {
 
 async function selectRenderer() {
   compatibilityWorld??=new CompatibilityWorld($('world-2d'));
-  if(options.graphics==='ultra') {
-    activateRenderer(compatibilityWorld,'ultra');
-    return;
-  }
   if(webglWorld) {
     activateRenderer(webglWorld,'webgl');
     return;
@@ -560,7 +559,7 @@ async function selectRenderer() {
   activateRenderer(compatibilityWorld,'compatibility');
   webglLoading??=loadWebGLRenderer();
   webglWorld=await webglLoading;
-  if(webglWorld && options.graphics!=='ultra') activateRenderer(webglWorld,'webgl');
+  if(webglWorld) activateRenderer(webglWorld,'webgl');
 }
 
 async function boot() {

@@ -168,13 +168,13 @@ function backdrop() {
 
 function wetHighway() {
   const material = new T.ShaderMaterial({
-    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0} },
+    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0} },
     vertexShader:`
       varying vec3 road;
       void main(){road=vec3((uv.x-.5)*22.7,0.,160.-uv.y*1050.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
     `,
     fragmentShader:`
-      uniform float travel,player,beams,heading;
+      uniform float travel,player,beams,heading,lowDetail;
       varying vec3 road;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
       float noise(vec2 p){
@@ -191,6 +191,21 @@ function wetHighway() {
         float z=-road.z+travel;
         float x=road.x;
         float side=abs(x);
+        if(lowDetail>.5){
+          float ahead=max(0.,-road.z);
+          float edge=1.-smoothstep(9.,10.25,side);
+          float dash=1.-smoothstep(5.7,5.85,mod(z+1.,13.2));
+          float marks=line(abs(mod(x,3.65)-1.825),.064)*dash*(1.-step(7.25,side));
+          marks+=line(abs(side-9.2),.085)*.85;
+          vec3 c=mix(vec3(.075,.087,.114),vec3(.141,.154,.185),edge);
+          float laneLight=1.-smoothstep(.9,2.8+ahead*.064,abs(x-player-heading*ahead));
+          float beam=laneLight*smoothstep(2.,9.,ahead)*(1.-smoothstep(36.,110.,ahead))*beams;
+          c+=vec3(.115,.151,.208)*beam;
+          c=mix(c,vec3(.60,.64,.72),clamp(marks,0.,1.));
+          c+=vec3(.25,.14,.029)*line(abs(side-9.51),.05);
+          gl_FragColor=vec4(mix(c,vec3(.14,.165,.243),smoothstep(80.,435.,ahead)),1.);
+          return;
+        }
         float joint=abs(mod(z+23.,46.)-23.);
         float wet=noise(vec2(x*1.33,z*.15));
         float puddles=smoothstep(.34,.72,wet*.72+noise(vec2(x*.77,z*.047))*.28);
@@ -253,6 +268,7 @@ function roadside(texture,cash=false) {
     const neon = batch(unit,new T.MeshBasicMaterial({color:0xffffff,toneMapped:false}),190);
     const neonHalo = batch(plane,new T.MeshBasicMaterial({map:texture,transparent:true,
       depthWrite:false,blending:T.AdditiveBlending,opacity:.43,toneMapped:false}),40);
+    neonHalo.name='neon halo';
     const terrain = new T.Mesh(new T.PlaneGeometry(238,CHUNK), makeBasic(0x101723));
     terrain.rotation.x=-Math.PI/2;
     terrain.position.set(0,-.018,-CHUNK/2);
@@ -435,7 +451,7 @@ export class World {
       depthWrite:false,transparent:true,blending:T.AdditiveBlending,opacity:.66}),max*3);
     this.reflections=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,
       depthWrite:false,transparent:true,blending:T.AdditiveBlending,opacity:.48}),max*2);
-    this.indicators=batch(unit, makeBasic(0xffffff),MAX_TRAFFIC_COUNT);
+    this.indicators=batch(unit, makeBasic(0xffffff),MAX_TRAFFIC_COUNT*3);
     this.scene.add(this.shadows,this.lightFlares,this.reflections,this.indicators);
     this.exteriorTransform=new T.Matrix4();
     this.target=new T.Vector3();
@@ -492,7 +508,7 @@ export class World {
     const pieces=[this.lampPosts,this.lampBulbs,this.lampHalos];
     for(const mesh of pieces) mesh.count=0;
     const phase=distance%48;
-    for(let j=-3;j<15;j++) {
+    for(let j=-3;j<(this.ultra?11:15);j++) {
       const ahead=j*48-phase;
       for(const side of [-1,1]) {
         const bulbX=side*9.25;
@@ -504,10 +520,10 @@ export class World {
         boxAt(this.lampPosts,this.lampPosts.count,arm.x,6.52,arm.z,
           Math.abs(poleX-bulbX)+.12,.13,.15,undefined,arm.yaw);
         boxAt(this.lampBulbs,this.lampBulbs.count,bulb.x,6.45,bulb.z,.85,.12,.28,undefined,bulb.yaw);
-        boxAt(this.lampHalos,this.lampHalos.count,bulb.x,6.44,bulb.z+.035,4.25,3.15,1);
+        if(!this.ultra) boxAt(this.lampHalos,this.lampHalos.count,bulb.x,6.44,bulb.z+.035,4.25,3.15,1);
       }
     }
-    pieces.forEach(flush);
+    pieces.forEach(mesh=>{if(mesh.count) flush(mesh);});
   }
 
   selectRoadside(cashRun) {
@@ -525,8 +541,15 @@ export class World {
   setQuality(quality) {
     if(this.quality===quality) return;
     this.quality=quality;
-    const limit={performance:.82,balanced:1.25,high:1.75}[quality];
+    this.ultra=quality==='ultra';
+    const limit={ultra:.70,performance:.82,balanced:1.25,high:1.75}[quality];
     this.maxDpr=Math.min(window.devicePixelRatio,limit);
+    this.scene.environment=this.ultra?null:this.environment.texture;
+    this.headlights.visible=!this.ultra;
+    for(const {light} of this.streetLights) light.visible=!this.ultra;
+    this.rain.visible=!this.ultra;
+    this.road.material.uniforms.lowDetail.value=Number(this.ultra);
+    this.mirrors.setReduced(this.ultra);
     this.dpr=this.maxDpr;
     this.frames=this.time=0;
     this.resize();
@@ -537,7 +560,8 @@ export class World {
     const h=this.canvas.clientHeight || window.innerHeight;
     this.camera.aspect=w/h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.dpr);
+    const scale=this.ultra?Math.min(this.dpr,560/h):this.dpr;
+    this.renderer.setPixelRatio(scale);
     this.renderer.setSize(w,h,false);
     if(this.cockpit) this.resizeGlass();
   }
@@ -582,7 +606,8 @@ export class World {
     [this.shadows,this.lightFlares,this.reflections,this.indicators].forEach(mesh=>{mesh.count=0;});
     this.addVehicle(drive.x,0,0,0,0xa8b6bf,true,0,false,-drive.heading);
     for(const car of drive.traffic) {
-      if(car.s>460 || (drive.runMode==='online' && car.s< -140)) continue;
+      const limit=this.ultra?380:460;
+      if(car.s>limit || ((this.ultra || drive.runMode==='online') && car.s< -140)) continue;
       const demoOffset=demo ? -22:0;
       const point=frame.point(car.x,car.s+demoOffset);
       this.addVehicle(point.x,point.z,car.vx,trafficModel(car),car.color ? Number('0x'+car.color.slice(1)) : carColors[car.i%carColors.length],false,trafficBlinker(car),car.braking,point.yaw,car.isFriend);
@@ -623,16 +648,25 @@ export class World {
     }
     const {deck,length,lamps}=TRAFFIC_MODELS[kind];
     const rear=length*scale;
-    this.floorGlow(this.shadows,x,z,3.6*scale,6.5*scale,undefined,.023);
+    if(!this.ultra) this.floorGlow(this.shadows,x,z,3.6*scale,6.5*scale,undefined,.023);
     if(z> -155 && z<this.camera.position.z+3) {
       const tall=lamps==='upright';
       const y=(deck-(tall?.20:.115))*scale;
       const lightScale=braking ? 1.4 : 1;
       for(const side of [-1,1]) {
         const lx=x+side*(tall?.76:.57)*scale+steer*rear;
-        this.flare(lx,y,z+rear+.09*scale,(tall?.62:.86)*scale*lightScale,
-          (tall?.80:.55)*scale*lightScale,braking?0xff6272:0xff2949);
-        this.floorGlow(this.reflections,lx,z+rear+2.15*scale,1.1*scale*lightScale,7.5*scale,braking?0xff5860:0xff3657,.027);
+        if(this.ultra) {
+          if(braking) {
+            const dx=side*(tall?.76:.57)*scale;
+            const lx=x+dx*Math.cos(steer)-rear*Math.sin(steer);
+            const lz=z+dx*Math.sin(steer)+rear*Math.cos(steer);
+            boxAt(this.indicators,this.indicators.count,lx,y,lz+.06,.20*scale,.10*scale,.05,0xff5368,-steer);
+          }
+        } else {
+          this.flare(lx,y,z+rear+.09*scale,(tall?.62:.86)*scale*lightScale,
+            (tall?.80:.55)*scale*lightScale,braking?0xff6272:0xff2949);
+          this.floorGlow(this.reflections,lx,z+rear+2.15*scale,1.1*scale*lightScale,7.5*scale,braking?0xff5860:0xff3657,.027);
+        }
       }
       if(blinker) {
         const corner=blinker*.78;
@@ -640,7 +674,7 @@ export class World {
         const lx=x+corner*Math.cos(steer)-back*Math.sin(steer);
         const lz=z+corner*Math.sin(steer)+back*Math.cos(steer);
         boxAt(this.indicators,this.indicators.count,lx,deck-.095,lz,.30,.10,.09,0xffb62f);
-        this.flare(lx,deck-.095,lz+.05,.95,.51,0xffa626);
+        if(!this.ultra) this.flare(lx,deck-.095,lz+.05,.95,.51,0xffa626);
       }
     }
   }
@@ -675,20 +709,22 @@ export class World {
     this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinIllumination);
     this.sky.position.copy(position);
     this.sky.material.uniforms.skyTime.value=clock;
-    this.sky.material.uniforms.detail.value=options.graphics==='performance'?0:1;
+    this.sky.material.uniforms.detail.value=this.ultra || options.graphics==='performance'?0:1;
 
     const travel=drive.distance;
     const frame=routeFrame(travel);
     const ramps=drive.cashRun?cashRampsNear(travel):[];
     this.selectRoadside(drive.cashRun);
     this.drawStreetLights(frame,travel,ramps);
-    for(const {side,offset,light} of this.streetLights) {
-      const lamp=frame.point(side*9.25,offset-lampPhase);
-      light.position.set(lamp.x,6.28,lamp.z);
+    if(!this.ultra) {
+      for(const {side,offset,light} of this.streetLights) {
+        const lamp=frame.point(side*9.25,offset-lampPhase);
+        light.position.set(lamp.x,6.28,lamp.z);
+      }
+      const headlightTarget=frame.point(drive.x+Math.tan(heading)*17,24);
+      this.headlights.position.set(drive.x,.56,-1.8);
+      this.headlights.target.position.set(headlightTarget.x,.12,headlightTarget.z);
     }
-    const headlightTarget=frame.point(drive.x+Math.tan(heading)*17,24);
-    this.headlights.position.set(drive.x,.56,-1.8);
-    this.headlights.target.position.set(headlightTarget.x,.12,headlightTarget.z);
     this.road.material.uniforms.heading.value=Math.sin(heading)*.72;
     moveRoad(this.road,frame);
     this.freeway.update(frame,travel,ramps);
@@ -697,6 +733,10 @@ export class World {
     const index=Math.floor(travel/CHUNK);
     for(let i=0;i<this.roadside.length;i++) {
       const offset=((i-index)%this.roadside.length+this.roadside.length)%this.roadside.length;
+      const group=this.roadside[i];
+      group.visible=!this.ultra || offset<=4;
+      if(!group.visible) continue;
+      group.getObjectByName('neon halo').visible=!this.ultra;
       const center=frame.point(0,(offset-1)*CHUNK-loop+CHUNK/2);
       this.roadside[i].position.set(center.x+Math.sin(center.yaw)*CHUNK/2,0,center.z+Math.cos(center.yaw)*CHUNK/2);
       this.roadside[i].rotation.y=center.yaw;
@@ -704,24 +744,27 @@ export class World {
     this.road.material.uniforms.travel.value=travel%10560;
     this.road.material.uniforms.player.value=drive.x;
     this.road.material.uniforms.beams.value=demo?.78:1.00;
-    const attr=this.rain.geometry.attributes.position;
-    for(let i=0;i<this.rainSeeds.length;i++) {
-      const [sx,sy,sz]=this.rainSeeds[i];
-      const ttl=(sy+clock*(demo?.17:.35+fastest*.4))%1;
-      const x=(sx-.5)*37+drive.x+ttl*1.3;
-      const y=(1-ttl)*9;
-      const z=11-((sz+clock*(demo?.011:.12+fastest*.23))%1)*102;
-      attr.setXYZ(2*i,x,y,z);
-      attr.setXYZ(2*i+1,x+.11,y-.21,z+.55+fastest*.9);
+    if(!this.ultra) {
+      const attr=this.rain.geometry.attributes.position;
+      for(let i=0;i<this.rainSeeds.length;i++) {
+        const [sx,sy,sz]=this.rainSeeds[i];
+        const ttl=(sy+clock*(demo?.17:.35+fastest*.4))%1;
+        const x=(sx-.5)*37+drive.x+ttl*1.3;
+        const y=(1-ttl)*9;
+        const z=11-((sz+clock*(demo?.011:.12+fastest*.23))%1)*102;
+        attr.setXYZ(2*i,x,y,z);
+        attr.setXYZ(2*i+1,x+.11,y-.21,z+.55+fastest*.9);
+      }
+      attr.needsUpdate=true;
     }
-    attr.needsUpdate=true;
-    const sharp=drive.runMode==='online' || options.graphics==='performance';
+    const sharp=this.ultra || drive.runMode==='online' || options.graphics==='performance';
     this.lightFlares.material.opacity=sharp?.36:.66;
     this.reflections.material.opacity=sharp?.23:.48;
     this.setVehicles(drive,demo,frame);
     this.renderCabin(sharp);
     if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
-      this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap,options.graphics==='performance'?20:30);
+      const mirrorRate=this.ultra?10:options.graphics==='performance'?20:30;
+      this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap,mirrorRate);
     }
     if(options.mode==='playing' && dt>0) this.adapt(dt);
   }
@@ -731,8 +774,9 @@ export class World {
     this.time+=dt;
     if(this.time<2.4) return;
     const fps=this.frames/this.time;
-    if(fps<47 && this.dpr>.65) {
-      this.dpr=Math.max(.65,this.dpr-.14);
+    const floor=this.ultra?.48:.65;
+    if(fps<47 && this.dpr>floor) {
+      this.dpr=Math.max(floor,this.dpr-.14);
       this.resize();
     } else if(fps>58 && this.dpr<this.maxDpr) {
       this.dpr=Math.min(this.maxDpr,this.dpr+.035);
