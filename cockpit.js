@@ -71,6 +71,7 @@ export async function loadCockpit(loader,accent) {
     pane.material=glazingMaterial(name!=='WindshieldGlass');
     return pane;
   });
+  const glazing=panes.map(pane=>pane.material);
   for(const material of oldMaterials) material.dispose();
   const cabinLights=[
     {light:new T.PointLight(0x5dcefa,.10,1.34,2),position:[-.57,-.425,-.79]},
@@ -99,15 +100,16 @@ export async function loadCockpit(loader,accent) {
   return {
     interior,
     panes,
+    glazing,
     setReflectionSource(texture,width,height) {
-      for(const pane of panes) {
-        pane.material.uniforms.streetView.value=texture;
-        pane.material.uniforms.pixelSize.value.set(1/width,1/height);
+      for(const material of glazing) {
+        material.uniforms.streetView.value=texture;
+        material.uniforms.pixelSize.value.set(1/width,1/height);
       }
     },
     wheel:interior.getObjectByName('SteeringWheel'),
     draw(drive,rpm,streetLight) {
-      for(const pane of panes) pane.material.uniforms.lamp.value=streetLight;
+      for(const material of glazing) material.uniforms.lamp.value=streetLight;
       passingLight.intensity=.21*streetLight;
       const {clusterChanged,consoleChanged}=display.update(drive,rpm);
       if(clusterChanged) driverMap.needsUpdate=true;

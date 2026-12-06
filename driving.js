@@ -43,6 +43,11 @@ const STAGGER_SPEED = mphToMetersPerSecond(15);
 const FALL_BACK_SPEED = mphToMetersPerSecond(5);
 const TRAFFIC_BRAKE = 3.2;
 const TRAFFIC_ACCEL = 2.4;
+export function trafficMergeProgress(time) {
+  const t=clamp((time-SIGNAL_LEAD)/MERGE_DURATION,0,1);
+  return t ** 3 * (10 + t * (6 * t - 15));
+}
+
 const adjacent = (a,b) => Math.abs(a.x-b.x)>2.5 && Math.abs(a.x-b.x)<5.4;
 
 function trafficSpeedRange(fast, congestion) {
@@ -145,7 +150,7 @@ export class Drive {
     const kind = car.i % 9 === 0 ? 2 : car.i % 4 === 0 ? 0 : 1;
     const pace = this.random();
     const base = this.cruiseSpeed(pace);
-    Object.assign(car, {generation: (car.generation??0)+1,s: distance, x: laneX(lane), vx: 0, speed: base, base, pace, lane,
+    Object.assign(car, {generation: (car.generation??0)+1,s: distance, x: laneX(lane), vx: 0, speed: base, acceleration: 0, base, pace, lane,
       nextLane: lane, kind, check: this.between(3, 11), mergeTime: 0,
       passed: false, hit: false, braking: false, closest: Infinity});
   }
@@ -326,7 +331,8 @@ export class Drive {
       const target = Math.min(cruising,Math.max(ordinaryRange[0],leadSpeed-1));
       const speedChange = clamp(ease(car.speed,target,1.5,dt)-car.speed,-TRAFFIC_BRAKE*dt,TRAFFIC_ACCEL*dt);
       car.speed += speedChange;
-      car.braking = speedChange/dt<(car.braking?-.7:-1.5);
+      car.acceleration = speedChange/dt;
+      car.braking = car.acceleration<(car.braking?-.7:-1.5);
       car.check -= dt;
       if (car.check <= 0 && car.lane === car.nextLane && car.s > 25 && car.s < 270) {
         car.check = this.between(4, 11);
@@ -344,11 +350,9 @@ export class Drive {
           if (wasSignaling && !this.canMerge(car, car.nextLane)) {
             car.nextLane = car.lane;
           } else {
-            const t = clamp((car.mergeTime - SIGNAL_LEAD) / MERGE_DURATION, 0, 1);
-            // Ease both lateral speed and acceleration in and out at the lane centers.
-            const progress = t ** 3 * (10 + t * (6 * t - 15));
+            const progress = trafficMergeProgress(car.mergeTime);
             car.x = laneX(car.lane) + (car.nextLane - car.lane) * LANE * progress;
-            if (t === 1) car.lane = car.nextLane;
+            if (car.mergeTime >= SIGNAL_LEAD+MERGE_DURATION) car.lane = car.nextLane;
           }
         }
       }
@@ -372,10 +376,14 @@ export class Drive {
     }
   }
 
-  sharedTrafficContact(car, distance) {
-    return Math.abs(distance-this.distance)<TRAFFIC_CONTACT_LENGTH &&
-      Math.abs(car.x-this.x)<TRAFFIC_CONTACT_WIDTH &&
-      this.impact(car.x,Math.hypot(this.speed-car.speed,this.vx-car.vx));
+  sharedTrafficContact(car, distance, id, alreadyHit) {
+    const length=Math.abs(distance-this.distance);
+    const width=Math.abs(car.x-this.x);
+    if(alreadyHit) return length<=5 && width<=2;
+    if(length>=TRAFFIC_CONTACT_LENGTH || width>=TRAFFIC_CONTACT_WIDTH) return false;
+    if(!this.impact(car.x,Math.hypot(this.speed-car.speed,this.vx-car.vx))) return false;
+    this.events.at(-1).trafficId=id;
+    return true;
   }
 
   nearMiss(clearance) {

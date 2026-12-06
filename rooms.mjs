@@ -8,6 +8,7 @@ export const MAX_GAP=METERS_PER_MILE/4;
 const MAX_PLAYERS=4;
 const SPAWN_LANES=[2,1,3,0];
 const IDLE_INPUT={throttle:false,brake:true,steer:0};
+const wireNumber=value=>Math.round(value*1000)/1000;
 
 
 function freshCode(rooms) {
@@ -87,8 +88,7 @@ export class CruiseRoom {
       for(const car of this.traffic.traffic) {
         const id=car.i+':'+car.generation;
         const position=this.anchor+car.s;
-        if(Math.abs(position-player.drive.distance)>5 || Math.abs(car.x-player.drive.x)>2) continue;
-        if(player.contacts.has(id) || player.drive.sharedTrafficContact(car,position)) contacts.add(id);
+        if(player.drive.sharedTrafficContact(car,position,id,player.contacts.has(id))) contacts.add(id);
       }
       player.contacts=contacts;
     }
@@ -105,7 +105,9 @@ export class CruiseRoom {
       ...Object.fromEntries(ONLINE_DRIVE_FIELDS.map(key=>[key,drive[key]])),
     }));
     const traffic=this.traffic.traffic.map(car=>[
-      car.i,car.generation,car.x,this.anchor+car.s,car.vx,car.speed,car.kind,trafficBlinker(car),car.braking,
+      car.i,car.generation,wireNumber(car.x),wireNumber(this.anchor+car.s),wireNumber(car.vx),
+      wireNumber(car.speed),car.kind,trafficBlinker(car),car.braking,wireNumber(car.acceleration),
+      car.lane,car.nextLane,wireNumber(car.mergeTime),
     ]);
     const limit=this.anchor+MAX_GAP;
     return {type:'snapshot',players,traffic,distanceLimit:limit<ROUTE_LENGTH ? limit : null};
@@ -218,10 +220,13 @@ export function attachRooms(server) {
       for(const room of rooms.values()) {
         if(!room.started) continue;
         room.step(ONLINE_TICK,Date.now());
-        if(ticks%3) continue;
-        const snapshot=room.snapshot();
+        if(ticks%2) continue;
+        const shared=JSON.stringify(room.snapshot()).slice(0,-1);
         for(const player of room.players) {
-          send(player,{...snapshot,ack:player.ack,events:player.drive.events.splice(0)});
+          const receipt=JSON.stringify({ack:player.ack,contacts:[...player.contacts],events:player.drive.events.splice(0)});
+          if(player.socket.readyState===WebSocket.OPEN && player.socket.bufferedAmount<128_000) {
+            player.socket.send(shared+','+receipt.slice(1));
+          }
         }
       }
     }

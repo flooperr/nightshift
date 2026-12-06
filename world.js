@@ -410,6 +410,9 @@ export class World {
       loadCockpit(loader,getComputedStyle(this.canvas).getPropertyValue('--accent').trim()),
     ]);
     this.cockpit=cockpit;
+    this.clearGlass=[.035,.075].map(opacity=>new T.MeshBasicMaterial({
+      color:0x426583,opacity,transparent:true,depthWrite:false,side:T.DoubleSide,
+    }));
     cockpit.interior.traverse(part=>part.layers.set(COCKPIT_LAYER));
     for(const pane of cockpit.panes) pane.layers.set(GLASS_LAYER);
     this.camera.add(cockpit.interior);
@@ -491,8 +494,20 @@ export class World {
     this.cockpit.setReflectionSource(this.glassFrame,width,height);
   }
 
-  renderCabin() {
+  renderCabin(sharp) {
     const renderer=this.renderer,camera=this.camera;
+    if(this.sharpGlass!==sharp) {
+      this.sharpGlass=sharp;
+      this.cockpit.panes.forEach((pane,i)=>{
+        pane.material=sharp ? this.clearGlass[i===0?0:1] : this.cockpit.glazing[i];
+      });
+    }
+    if(sharp) {
+      camera.layers.enable(GLASS_LAYER);
+      renderer.render(this.scene,camera);
+      camera.layers.disable(GLASS_LAYER);
+      return;
+    }
     renderer.render(this.scene,camera);
     renderer.copyFramebufferToTexture(this.glassFrame);
     const previousLayers=camera.layers.mask;
@@ -511,7 +526,7 @@ export class World {
     this.playerExterior.forEach(mesh=>{mesh.count=0;});
     this.addVehicle(drive.x,0,0,0,0xa8b6bf,true,0,false,-drive.heading);
     for(const car of drive.traffic) {
-      if(car.s>460) continue;
+      if(car.s>460 || (drive.runMode==='online' && car.s< -140)) continue;
       const demoOffset=demo ? -22:0;
       const point=frame.point(car.x,car.s+demoOffset);
       this.addVehicle(point.x,point.z,car.vx,car.kind,car.color ? Number('0x'+car.color.slice(1)) : carColors[car.i%carColors.length],false,trafficBlinker(car),car.braking,point.yaw,car.isFriend);
@@ -639,8 +654,11 @@ export class World {
       attr.setXYZ(2*i+1,x+.11,y-.21,z+.55+fastest*.9);
     }
     attr.needsUpdate=true;
+    const sharp=drive.runMode==='online';
+    this.lightFlares.material.opacity=sharp?.36:.66;
+    this.reflections.material.opacity=sharp?.23:.48;
     this.setVehicles(drive,demo,frame);
-    this.renderCabin();
+    this.renderCabin(sharp);
     if(options.mode==='playing' || options.mode==='paused') {
       this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap);
     }

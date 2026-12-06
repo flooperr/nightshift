@@ -1,6 +1,21 @@
-import { BARRIER_FACE, Drive, clamp, ONLINE_DRIVE_FIELDS, ONLINE_TICK } from './driving.js';
+import { BARRIER_FACE, Drive, clamp, laneX, trafficBlinker, trafficMergeProgress, MAX_SPEED, ONLINE_DRIVE_FIELDS, ONLINE_TICK } from './driving.js';
 
 const MAX_PENDING_INPUTS=60;
+const MAX_TRAFFIC_LEAD=.35;
+
+export function trafficPose(car,age) {
+  const time=clamp(age,0,MAX_TRAFFIC_LEAD);
+  if(!time) return {...car};
+  const mergeTime=car.mergeTime+time;
+  const changing=car.lane!==car.nextLane;
+  const x=changing ? laneX(car.lane)+(laneX(car.nextLane)-laneX(car.lane))*trafficMergeProgress(mergeTime) : car.x;
+  const lastX=changing ? laneX(car.lane)+(laneX(car.nextLane)-laneX(car.lane))*trafficMergeProgress(mergeTime-ONLINE_TICK) : car.x;
+  const speed=car.speed+car.acceleration*time;
+  // The server integrates the new speed first on each simulation tick.
+  const distance=car.distance+(car.speed+car.acceleration*(time+ONLINE_TICK)*.5)*time;
+  const blinker=changing ? trafficBlinker({lane:car.lane,nextLane:car.nextLane,mergeTime}) : 0;
+  return {...car,x,distance,speed,vx:(x-lastX)/ONLINE_TICK,blinker};
+}
 const correctionFields=['x','distance','lateralSlope','speed'];
 const maxCorrection={x:2.5,distance:8,lateralSlope:.3,speed:6};
 const newOffsets=()=>({x:0,distance:0,lateralSlope:0,speed:0});
@@ -17,28 +32,50 @@ export class DriverPrediction {
     this.accumulator=0;
     this.end='';
     this.limited=false;
+    this.traffic=null;
+    this.contacts=new Set();
+    this.trafficAge=0;
+    this.feedback=[];
   }
 
-  step(command) {
+  step(command,live=false) {
     if(this.drive.end) return;
     if(command.shift) this.drive.shift(command.shift);
     this.drive.step(ONLINE_TICK,command,{distanceLimit:this.distanceLimit,simulateTraffic:false});
+    this.trafficAge+=ONLINE_TICK;
+    if(this.traffic && this.trafficAge<=MAX_TRAFFIC_LEAD+1e-8) {
+      const contacts=new Set();
+      const searchDistance=5+MAX_SPEED*this.trafficAge;
+      for(const [id,car] of this.traffic) {
+        if(Math.abs(car.distance-this.drive.distance)>searchDistance) continue;
+        const pose=trafficPose(car,this.trafficAge);
+        if(this.drive.sharedTrafficContact(pose,pose.distance,id,this.contacts.has(id))) contacts.add(id);
+      }
+      this.contacts=contacts;
+    }
+    if(live) {
+      for(const event of this.drive.events) if(event.trafficId) this.feedback.push(event);
+    }
     this.drive.events.length=0;
   }
 
-  reconcile(state,ack,limit,impact) {
+  reconcile(state,ack,limit,impact,traffic=null,contacts=[]) {
     const before=Object.fromEntries(correctionFields.map(key=>[key,this.drive[key]+this.offset[key]]));
     this.pending=this.pending.filter(input=>input.seq>ack);
     this.distanceLimit=limit??Infinity;
     this.end=state.end;
     this.limited=state.limited;
+    this.traffic=traffic;
+    this.contacts=new Set(contacts);
+    this.trafficAge=0;
     for(const key of ONLINE_DRIVE_FIELDS) this.drive[key]=state[key];
     this.drive.events.length=0;
     for(const command of this.pending) this.step(command);
+    const contacting=this.contacts.size>0;
     for(const key of correctionFields) {
       const delta=before[key]-this.drive[key];
       this.offset[key]=this.ready && !state.end && Math.abs(delta)<maxCorrection[key] &&
-        !(impact && (key==='speed' || key==='lateralSlope')) ? delta : 0;
+        !((impact || contacting) && (key==='speed' || key==='lateralSlope')) ? delta : 0;
     }
     this.ready=true;
   }
@@ -53,7 +90,7 @@ export class DriverPrediction {
       if(!send(command)) continue;
       this.shift=0;
       this.pending.push(command);
-      if(this.ready) this.step(command);
+      if(this.ready) this.step(command,true);
     }
     const decay=Math.exp(-dt*20);
     for(const key of correctionFields) this.offset[key]*=decay;
@@ -67,6 +104,17 @@ export class DriverPrediction {
     drive.distance=clamp(drive.distance,0,this.distanceLimit);
     drive.speed=Math.max(0,drive.speed);
     drive.end=this.end;
+  }
+
+  visibleTraffic(view) {
+    return Array.from(this.traffic.values(),car=>{
+      const pose=trafficPose(car,this.trafficAge);
+      // Keep nearby cars aligned with the collision trajectory during player camera corrections.
+      const weight=clamp((18-Math.abs(pose.distance-this.drive.distance))/11,0,1);
+      pose.s=pose.distance-view.distance+weight*(view.distance-this.drive.distance);
+      pose.x+=weight*(view.x-this.drive.x);
+      return pose;
+    });
   }
 }
 
@@ -113,6 +161,7 @@ export class OnlineDrive {
     this.lastShift=-Infinity;
     this.prediction=null;
     this.authoritative=null;
+    this.recentHits=new Map();
   }
 
   connect(server,message) {
@@ -141,23 +190,28 @@ export class OnlineDrive {
             if(start) this.handlers.start();
             break;
           }
-          case 'snapshot':
+          case 'snapshot': {
             if(!this.room?.started || !Array.isArray(message.traffic) || !Array.isArray(message.players)) break;
-            this.frames.push({
+            const frame={
               at:performance.now(),players:new Map(message.players.map(car=>[car.id,car])),
-              traffic:new Map(message.traffic.map(([i,generation,x,distance,vx,speed,kind,blinker,braking])=>[
-                i+':'+generation,{i,x,distance,vx,speed,kind,blinker,braking},
+              traffic:new Map(message.traffic.map(([i,generation,x,distance,vx,speed,kind,blinker,braking,
+                acceleration,lane,nextLane,mergeTime])=>[
+                i+':'+generation,{i,x,distance,vx,speed,kind,blinker,braking,acceleration,lane,nextLane,mergeTime},
               ])),
-            });
+            };
+            this.frames.push(frame);
             if(this.frames.length>8) this.frames.shift();
             const self=message.players.find(car=>car.id===this.id);
             if(this.prediction && self && Number.isSafeInteger(message.ack)) {
               this.authoritative={state:self,ack:message.ack,limit:message.distanceLimit,
-                impact:this.authoritative?.impact || message.events.some(event=>event.type==='hit')};
+                impact:this.authoritative?.impact || message.events.some(event=>event.type==='hit'),
+                traffic:Array.isArray(message.contacts)?frame.traffic:null,contacts:message.contacts};
             }
-            this.events.push(...message.events);
+            this.events.push(...message.events.filter(event=>!event.trafficId ||
+              (this.recentHits.get(event.trafficId)??-Infinity)<frame.at));
             if(this.events.length>12) this.events.splice(0,this.events.length-12);
             break;
+          }
           case 'error': this.handlers.error(message.text); break;
           case 'shiftBlocked': this.handlers.shiftBlocked(); break;
         }
@@ -210,8 +264,8 @@ export class OnlineDrive {
   tick(drive,ms,dt,controls) {
     if(this.prediction) {
       if(this.authoritative) {
-        const {state,ack,limit,impact}=this.authoritative;
-        this.prediction.reconcile(state,ack,limit,impact);
+        const {state,ack,limit,impact,traffic,contacts}=this.authoritative;
+        this.prediction.reconcile(state,ack,limit,impact,traffic,contacts);
         this.authoritative=null;
       }
       this.prediction.advance(dt,controls,message=>this.send(message));
@@ -229,15 +283,27 @@ export class OnlineDrive {
     if(this.prediction?.ready) this.prediction.apply(drive);
     else for(const key of [...sampleFields,'gear','manualShiftTime','end']) drive[key]=self[key];
     drive.events.push(...this.events.splice(0));
-    drive.traffic=Array.from(b.traffic,([id,car])=>{
+    if(this.prediction?.feedback.length) {
+      for(const event of this.prediction.feedback.splice(0)) {
+        if(drive.events.some(confirmed=>confirmed.trafficId===event.trafficId)) continue;
+        this.recentHits.set(event.trafficId,ms+1100);
+        drive.events.push(event);
+      }
+    }
+    for(const [id,expiry] of this.recentHits) if(expiry<ms) this.recentHits.delete(id);
+    drive.traffic=this.prediction?.traffic ? this.prediction.visibleTraffic(drive) : Array.from(b.traffic,([id,car])=>{
       const smooth=blend(car,a.traffic.get(id),mix);
       smooth.s=smooth.distance-drive.distance;
       return smooth;
     });
     const friends=[];
-    for(const [id,car] of b.players) {
+    const playerFrame=this.prediction?.traffic ? this.frames.at(-1) : b;
+    for(const [id,car] of playerFrame.players) {
       if(id===this.id) continue;
-      const peer=blend(car,a.players.get(id),mix);
+      const age=Math.min(.16,this.prediction?.trafficAge??0);
+      const peer=this.prediction?.traffic ? {...car,
+        x:clamp(car.x+car.vx*age,.91-BARRIER_FACE,BARRIER_FACE-.91),
+        distance:car.distance+car.speed*age} : blend(car,a.players.get(id),mix);
       const s=peer.distance-drive.distance;
       const color=FRIEND_COLORS[car.slot]??FRIEND_COLORS[0];
       friends.push({name:peer.name,s,color});
