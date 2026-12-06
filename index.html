@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b101c">
+  <meta name="description" content="Nightshift is a five-lane nighttime arcade racer. Free drive from Avery Parkway onto the 405.">
+  <title>Nightshift · Highway Arcade</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-mode="loading">
+  <canvas id="world" aria-label="3D highway"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+  <div id="impact" aria-hidden="true"></div>
+  <header class="top">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>NIGHTSHIFT</div>
+    <div class="top-actions">
+      <button id="sound" type="button" title="Toggle audio (M)" aria-pressed="true">SOUND <span>ON</span></button>
+      <button id="pause" type="button" title="Pause (Esc)" aria-label="Pause"><b aria-hidden="true"></b></button>
+    </div>
+  </header>
+
+  <main class="screen menu" id="menu">
+    <div class="menu-content">
+      <div class="eyebrow"><span></span> HIGHWAY ARCADE</div>
+      <h1>NIGHT<span>SHIFT</span></h1>
+      <p>Free drive from Avery Parkway onto the 405.</p>
+      <div class="mode-buttons">
+        <button id="start" class="primary" type="button" disabled>LOADING GARAGE</button>
+        <button id="cash-start" class="primary cash-button" type="button" disabled><span>CASH RUN<small>$1,000 / MI · 75% TRAFFIC</small></span></button>
+        <button id="online-start" class="primary online-button" type="button" disabled><span>DRIVE WITH FRIENDS<small>PRIVATE ROOMS · 2–4 DRIVERS</small></span></button>
+        <button id="cash-hard-start" class="primary cash-button hard-button" type="button" disabled><span>HARD CASH RUN<small>$2,000 / MI · 95% TRAFFIC · MANUAL</small></span></button>
+      </div>
+      <p class="cash-instructions">Cash runs pay from mile 2. Take a cash-out ramp before your tenth collision.</p>
+      <p id="loading-error" role="alert" hidden></p>
+      <div class="menu-record"><span>PERSONAL BEST</span><strong id="menu-best">—</strong><span>BANK</span><strong id="menu-bank">$0</strong></div>
+    </div>
+    <div class="route"><i></i><div><strong>I-5 NORTH → I-405 NORTH</strong><small>AVERY PARKWAY · MISSION VIEJO</small></div></div>
+  </main>
+
+  <section id="hud" aria-label="Driving telemetry">
+    <aside class="route-hud" aria-labelledby="exits-heading">
+      <div class="route-hud-heading">
+        <h2 id="exits-heading">Upcoming exits</h2>
+        <span id="current-highway">I-5 NORTH</span>
+      </div>
+      <ol id="upcoming-exits" role="list"></ol>
+      <p id="route-complete" hidden>Route complete</p>
+    </aside>
+    <ul class="controls-guide" aria-label="Driving controls">
+      <li><kbd>W</kbd> Gas</li><li><kbd>S</kbd> Brake</li><li><kbd>A / D</kbd> Steer</li>
+      <li><kbd>LMB / RMB</kbd> Shift + / −</li><li><kbd>Esc</kbd> Pause</li><li><kbd>M</kbd> Sound</li>
+    </ul>
+    <div class="mirror mirror-left"><canvas id="mirror-left" width="360" height="148" role="img" aria-label="Left rear-view mirror"></canvas></div>
+    <div class="mirror mirror-right"><canvas id="mirror-right" width="360" height="148" role="img" aria-label="Right rear-view mirror"></canvas></div>
+    <div class="score-panel" id="casual-score">
+      <span class="label">RUN SCORE</span>
+      <strong id="score">000000</strong>
+      <div class="label record">BEST <b id="live-best">000000</b></div>
+    </div>
+    <aside class="score-panel friends-hud" id="friends-hud" aria-label="Friends" hidden>
+      <span class="label">ROOM <b id="driving-room-code"></b></span>
+      <ul id="friends-distance"></ul>
+      <p id="room-limit" hidden>Waiting for friends · ¼ mi limit</p>
+    </aside>
+    <section class="score-panel cash-hud" id="cash-hud" aria-label="Cash Run telemetry" hidden>
+      <span class="label cash-label">UNBANKED</span>
+      <strong id="cash-unbanked">$0</strong>
+      <div class="label record">BANKED <b id="cash-bank">$0</b></div>
+      <div class="cash-damage">
+        <div class="label"><label for="collision-meter">COLLISIONS</label><b id="collision-count">0 / 10</b></div>
+        <progress id="collision-meter" value="0" max="10"></progress>
+      </div>
+      <p id="cash-exit-help"></p>
+    </section>
+    <div class="notice" id="notice" aria-live="polite"><strong></strong><small></small></div>
+    <div class="combo-panel" id="combo-panel"><span id="combo">×1</span><small>COMBO</small><i><b id="combo-timer"></b></i></div>
+    <div class="label distance-panel"><b id="distance">0.00</b> MI</div>
+    <div class="speed-panel">
+      <div class="speed-number"><strong id="speed">0</strong><div><span>MPH</span><b id="gear" aria-label="Gear 1">1</b><small id="shift-mode">AUTO</small></div></div>
+    </div>
+    <div class="drive-reticle">
+      <span class="reticle-circle" aria-hidden="true"></span>
+      <div class="reticle-tach">
+        <span id="rpm-text">850 RPM</span>
+        <div class="rpm-meter" id="rpm-meter" role="meter" aria-label="Engine RPM" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="850">
+          <div id="rpm-fill"></div>
+        </div>
+        <div class="rpm-scale" aria-hidden="true"><span>0</span><span>7.5K</span><span>10K</span></div>
+        <span id="shift-feedback"></span>
+      </div>
+    </div>
+  </section>
+
+  <div class="touch" id="touch">
+    <div><button aria-label="Steer left" data-key="ArrowLeft">&lt;</button><button aria-label="Steer right" data-key="ArrowRight">&gt;</button></div>
+    <div><button aria-label="Shift down" data-shift="-1">−</button><button aria-label="Shift up" data-shift="1">+</button></div>
+    <div><button aria-label="Brake" data-key="ArrowDown">BRAKE</button><button aria-label="Accelerate" data-key="ArrowUp">GAS</button></div>
+  </div>
+
+  <section class="screen modal" id="online-screen" aria-labelledby="online-heading" hidden>
+    <div class="dialog">
+      <div class="eyebrow"><span></span> PRIVATE MULTIPLAYER</div>
+      <h2 id="online-heading">DRIVE WITH FRIENDS</h2>
+      <form id="room-form">
+        <label for="driver-name">Driver name</label>
+        <input id="driver-name" maxlength="20" placeholder="Driver" autocomplete="nickname">
+        <label for="room-code">Room code</label>
+        <input id="room-code" maxlength="6" placeholder="ABC234" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <div class="online-actions">
+          <button class="primary" id="create-room" type="button">CREATE ROOM</button>
+          <button class="secondary" id="join-room" type="submit">JOIN ROOM</button>
+        </div>
+        <details id="room-server-settings">
+          <summary>Room server settings</summary>
+          <label for="room-server">Room server URL</label>
+          <input id="room-server" placeholder="wss://your-server.example/rooms" autocomplete="off" spellcheck="false">
+        </details>
+      </form>
+      <div id="room-lobby" hidden>
+        <div class="room-code-row"><label for="share-code">Share this code</label><button class="secondary" id="copy-code" type="button">COPY</button></div>
+        <input id="share-code" readonly>
+        <ul id="online-roster" aria-label="Drivers"></ul>
+        <button class="primary" id="room-drive" type="button">START DRIVE</button>
+      </div>
+      <p id="online-status" role="status"></p>
+      <button class="secondary" id="online-back" type="button">MAIN MENU</button>
+    </div>
+  </section>
+
+  <section class="screen modal" id="pause-screen" aria-label="Game paused" hidden>
+    <div class="dialog">
+      <div class="eyebrow"><span></span> <b id="pause-kicker">RUN ON HOLD</b></div>
+      <h2 id="pause-title">PAUSED</h2>
+      <div class="traffic-setting" id="traffic-settings">
+        <div><label for="traffic-density">Traffic density</label><output id="traffic-density-value" for="traffic-density">75%</output></div>
+        <input id="traffic-density" type="range" min="0" max="100" step="1" value="75" aria-describedby="traffic-density-help">
+        <small id="traffic-density-help">90–100% packs the road with traffic around 50 mph.</small>
+      </div>
+      <p class="locked-traffic" id="locked-traffic" hidden></p>
+      <button class="primary" id="resume" type="button">RESUME <i aria-hidden="true"></i></button>
+      <button class="secondary" id="restart" type="button">RESTART RUN</button>
+      <button class="secondary" id="leave" type="button">MAIN MENU</button>
+    </div>
+  </section>
+
+  <section class="screen modal" id="results" aria-label="Run results" hidden>
+    <div class="dialog">
+      <div class="eyebrow"><span></span> RUN COMPLETE</div>
+      <h2 id="result-title">ROUTE COMPLETE</h2>
+      <dl><div id="result-score-row"><dt>RUN SCORE</dt><dd id="result-score">0</dd></div><div><dt>DISTANCE</dt><dd id="result-distance">0.00 MI</dd></div>
+        <div id="result-payout-row" hidden><dt>PAYOUT</dt><dd id="result-payout">$0</dd></div>
+        <div id="result-bank-row" hidden><dt>BANKED TOTAL</dt><dd id="result-bank">$0</dd></div></dl>
+      <button class="primary" id="retry" type="button">DRIVE AGAIN <i aria-hidden="true"></i></button>
+      <button class="secondary" id="back" type="button">MAIN MENU</button>
+    </div>
+  </section>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
