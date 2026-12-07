@@ -82,6 +82,45 @@ export class FreewayScenery {
         }
       `,
     });
+    // Neon strips along the inside face of each barrier: deep blue and cyan on
+    // the left, red and magenta on the right, in LED sections.
+    this.strips=[-1,1].map(side=>{
+      const geometry=new T.PlaneGeometry(1,1,1,78);
+      const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
+        transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
+        uniforms:{travel:{value:0},side:{value:side}},
+        vertexShader:`
+          uniform float travel;
+          varying vec2 strip; varying float meters; varying float depth;
+          void main(){
+            strip=uv; meters=uv.y*780.-120.+travel;
+            vec4 view=modelViewMatrix*vec4(position,1.);
+            depth=-view.z;
+            gl_Position=projectionMatrix*view;
+          }
+        `,
+        fragmentShader:`
+          uniform float side;
+          varying vec2 strip; varying float meters; varying float depth;
+          void main(){
+            float across=abs(strip.x-.5)*2.;
+            float core=1.-smoothstep(.12,.24,across);
+            float glow=exp(-across*across*5.)*.32;
+            float gap=smoothstep(.0,.25,abs(mod(meters,8.)-4.)-3.6);
+            float drift=.5+.5*sin(meters*.021);
+            vec3 a=side<0. ? vec3(.10,.26,1.) : vec3(1.,.09,.18);
+            vec3 b=side<0. ? vec3(.12,.85,1.) : vec3(1.,.22,.78);
+            vec3 color=mix(a,b,drift*.55);
+            float fade=exp(-depth*.0045);
+            gl_FragColor=vec4(color*(core*(1.-gap*.85)*1.15+glow)*fade,1.);
+          }
+        `,
+      }));
+      mesh.frustumCulled=false;
+      mesh.renderOrder=2;
+      scene.add(mesh);
+      return {side,geometry,mesh};
+    });
     this.branch=new T.Mesh(new T.PlaneGeometry(1,1,1,52),material);
     this.branch.frustumCulled=false;
     this.branch.visible=false;
@@ -89,7 +128,7 @@ export class FreewayScenery {
   }
 
   setVisible(visible) {
-    for(const {mesh} of this.barriers) mesh.visible=visible;
+    for(const {mesh} of [...this.barriers,...this.strips]) mesh.visible=visible;
     if(visible) return;
     this.branch.visible=false;
     for(const object of this.signs.values()) {
@@ -110,6 +149,17 @@ export class FreewayScenery {
         const y=opening ? -.8 : top ? .53 : outer*.53;
         const point=frame.point(x,ahead);
         position.setXYZ(i,point.x,y,point.z);
+      }
+      position.needsUpdate=true;
+    }
+    for(const {side,geometry,mesh} of this.strips) {
+      mesh.material.uniforms.travel.value=distance;
+      const {position,uv}=geometry.attributes;
+      for(let i=0;i<position.count;i++) {
+        const ahead=uv.getY(i)*780-120;
+        const opening=side===1 && rampEntrance(ramps,distance+ahead);
+        const point=frame.point(side*(BARRIER_FACE-.012),ahead);
+        position.setXYZ(i,point.x,opening ? -.8 : .28+uv.getX(i)*.24,point.z);
       }
       position.needsUpdate=true;
     }

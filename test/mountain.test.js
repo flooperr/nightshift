@@ -133,3 +133,19 @@ test('hairpins can be taken faster than before and warning signs post a fitting 
   assert.ok(lake, 'the valley has a lake');
   assert.ok(clearOfRoad(lake.e, lake.n, 200));
 });
+
+test('nametags show the gap to a friend in feet up close and miles further out', async () => {
+  const {gapText} = await import('../nametags.js');
+  assert.equal(gapText(1), 'ALONGSIDE');
+  assert.equal(gapText(30), '100 ft AHEAD');
+  assert.equal(gapText(-1609.344), '1.00 mi BEHIND');
+});
+
+test('freeway tunnels stay clear of signs, exits and cash ramps', async () => {
+  const {FREEWAY_TUNNELS, tunnelAt} = await import('../freeway-tunnels.js');
+  const {ROUTE_SIGNS} = await import('../route.js');
+  const {CASH_RAMPS} = await import('../cash-run.js');
+  assert.ok(FREEWAY_TUNNELS.length >= 6);
+  for (const sign of ROUTE_SIGNS) assert.equal(tunnelAt(sign.at, 100), undefined);
+  for (const ramp of CASH_RAMPS) assert.ok(FREEWAY_TUNNELS.every(t => t.end < ramp.start - 100 || t.start > ramp.finish + 100));
+});

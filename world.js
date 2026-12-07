@@ -11,6 +11,8 @@ import { FreewayScenery, moveRoad } from './freeway-world.js';
 import { cashRampsNear, freewayPoleX } from './cash-run.js';
 import { CashScenery } from './cash-scenery.js';
 import { MountainScenery } from './mountain-world.js';
+import { Nametags, NAMETAG_LAYER } from './nametags.js';
+import { FreewayTunnels, tunnelAt, tunnelNear, TUNNEL_LIGHT_SPACING } from './freeway-tunnels.js';
 
 const COCKPIT_LAYER = 2;
 
@@ -242,13 +244,14 @@ function backdrop() {
 
 function wetHighway() {
   const material = new T.ShaderMaterial({
-    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0}, highDetail:{value:0}, rainTime:{value:0} },
+    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0}, highDetail:{value:0}, rainTime:{value:0}, tunnel:{value:new T.Vector2(1e5,1e5)} },
     vertexShader:`
       varying vec3 road;
       void main(){road=vec3((uv.x-.5)*22.7,0.,160.-uv.y*1050.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
     `,
     fragmentShader:`
       uniform float travel,player,beams,heading,lowDetail,highDetail,rainTime;
+      uniform vec2 tunnel;
       varying vec3 road;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
       float noise(vec2 p){
@@ -281,7 +284,9 @@ function wetHighway() {
           return;
         }
         float joint=abs(mod(z+23.,46.)-23.);
-        float wet=noise(vec2(x*1.33,z*.15));
+        // Inside a tunnel the road is dry and lit from the ceiling.
+        float inside=smoothstep(tunnel.x-2.,tunnel.x+6.,-road.z)*(1.-smoothstep(tunnel.y-6.,tunnel.y+2.,-road.z));
+        float wet=noise(vec2(x*1.33,z*.15))*(1.-inside*.75);
         float puddles=smoothstep(.34,.72,wet*.72+noise(vec2(x*.77,z*.047))*.28);
         float grit=noise(vec2(x*10.9,z*4.9))-.5;
         float fleck=(hash(floor(vec2(x*46.,z*41.)))-.5)*.035;
@@ -303,13 +308,19 @@ function wetHighway() {
         c+=vec3(.49,.58,.70)*reflectors*closeFade;
         c*=1.-line(joint,.10)*.26;
         float lamps=abs(mod(z+24.,48.)-24.);
-        float street=1./(1.+pow(lamps*.12,2.)+pow((side-8.7)*.26,2.));
+        float street=1./(1.+pow(lamps*.12,2.)+pow((side-8.7)*.26,2.))*(1.-inside);
         float curb=exp(-pow((side-8.1)*1.12,2.));
         float streak=exp(-lamps*.042)*curb*(.55+.45*puddles);
         float film=pow(puddles,2.)*(.6+.4*noise(vec2(x*5.,z*.12)));
         vec3 neonTint=mix(vec3(.066,.184,.234),vec3(.218,.080,.209),smoothstep(-4.,4.,x));
         c+=vec3(.105,.157,.205)*street + neonTint*streak*(.39+film*1.35);
         c+=vec3(.047,.061,.108)*film*(1.-smoothstep(90.,210.,abs(road.z)));
+        // Soft neon spill from the barrier strips: blue on the left, red on the right.
+        vec3 spill=x<0. ? vec3(.07,.15,.55) : vec3(.55,.06,.18);
+        c+=spill*exp(-pow((side-9.5)*1.7,2.))*(.22+film*.9)*(1.-smoothstep(120.,320.,abs(road.z)));
+        float cell=mod(z,12.)-6.;
+        float overhead=exp(-cell*cell/22.)*(exp(-pow((side-4.2)*.38,2.))+.35);
+        c+=inside*(vec3(.055,.06,.07)+vec3(.15,.165,.18)*overhead);
         if(highDetail>.5){
           // High only: long lamp reflections that stretch toward the driver
           // across the wet lanes, and rain rings rippling in the puddles.
@@ -349,6 +360,18 @@ function wetHighway() {
 }
 
 const CHUNK = 144;
+// Neon palette for the 405/I-5 skyline: the original cyan and violet joined by
+// deep blue, red and hot pink. Each sign color has a softer crown tint.
+const NEON = [
+  {edge:0x43cfed,crown:0x72aecb},
+  {edge:0xc061de,crown:0xa77dbb},
+  {edge:0x2f5bff,crown:0x4f74ff},
+  {edge:0xff2a3c,crown:0xff5a66},
+  {edge:0xff3fa4,crown:0xe46cb1},
+  {edge:0x1f8cff,crown:0x5aa4ff},
+];
+// Facade bodies: slate, plus deep navy and oxblood towers.
+const BODY = [0x202938,0x292b39,0x192536,0x303348,0x0d1b4a,0x13265e,0x3a0f1c,0x4a1424];
 const RAIN_BASE = 126, RAIN_MAX = 300;
 function roadside(texture,cash=false) {
   const patterns = [];
@@ -356,9 +379,9 @@ function roadside(texture,cash=false) {
     const group = new T.Group();
     const structure = batch(unit,makeBasic(0xffffff),560);
     const windows = batch(unit,makeBasic(0xffffff),880);
-    const neon = batch(unit,new T.MeshBasicMaterial({color:0xffffff,toneMapped:false}),190);
+    const neon = batch(unit,new T.MeshBasicMaterial({color:0xffffff,toneMapped:false}),460);
     const neonHalo = batch(plane,new T.MeshBasicMaterial({map:texture,transparent:true,
-      depthWrite:false,blending:T.AdditiveBlending,opacity:.43,toneMapped:false}),40);
+      depthWrite:false,blending:T.AdditiveBlending,opacity:.43,toneMapped:false}),96);
     neonHalo.name='neon halo';
     const terrain = new T.Mesh(new T.PlaneGeometry(238,CHUNK), makeBasic(0x101723));
     terrain.rotation.x=-Math.PI/2;
@@ -374,18 +397,33 @@ function roadside(texture,cash=false) {
         const d=7+mixSeed(seed+6)*12;
         const w=5+mixSeed(seed+5)*10;
         const z=-10-(j%(near?6:7))*(near?23:20)-mixSeed(seed)*8;
-        boxAt(structure,structure.count,x,h/2-.1,z,w,h,d,
-          [0x202938,0x292b39,0x192536,0x303348][Math.floor(mixSeed(seed+8)*4)]);
+        const body=BODY[Math.floor(mixSeed(seed+8)*BODY.length)];
+        boxAt(structure,structure.count,x,h/2-.1,z,w,h,d,body);
         const facade=(j+variant+(side===1?2:0))%4;
         const roofHeight=.45+mixSeed(seed+31)*1.15;
         boxAt(structure,structure.count,x,h-.11,z,w+.33,.27,d+.27,0x2a3447);
         boxAt(structure,structure.count,x+w*.13,h+roofHeight*.46,z+d*.09,w*.49,roofHeight,d*.37,0x253344);
         const glassX=x-side*(w*.5+.028);
-        const edgeColor=mixSeed(seed+37)>.49?0x43cfed:0xc061de;
-        const crownColor=edgeColor===0x43cfed?0x72aecb:0xa77dbb;
+        const sign=NEON[Math.floor(mixSeed(seed+37)*NEON.length)];
+        const edgeColor=sign.edge, crownColor=sign.crown;
+        const accent=NEON[(Math.floor(mixSeed(seed+41)*NEON.length)+3)%NEON.length].edge;
         const faceZ=z+d*.5+.042;
         boxAt(neon,neon.count,glassX,h-.17,z,.052,.086,d*.86,crownColor);
         boxAt(neon,neon.count,x,h-.17,faceZ,w*.89,.086,.055,crownColor);
+        // Neon floor bands wrap the street-facing and road-facing sides.
+        const bands=near ? 1+Math.floor(mixSeed(seed+43)*3) : Math.floor(mixSeed(seed+43)*3);
+        for(let band=0;band<bands;band++) {
+          const y=h*(.3+band*.22)+mixSeed(seed+47+band)*1.2;
+          if(y>h-1) break;
+          const color=band%2 ? accent : edgeColor;
+          boxAt(neon,neon.count,x,y,faceZ,w*.98,.07,.05,color);
+          boxAt(neon,neon.count,glassX,y,z,.05,.07,d*.98,color);
+        }
+        // Far towers get glowing corner pillars so the skyline reads in color.
+        if(!near && mixSeed(seed+53)>.35) {
+          for(const corner of [-1,1]) boxAt(neon,neon.count,glassX,h*.5,z+corner*d*.49,.06,h*.96,.06,edgeColor);
+          boxAt(neonHalo,neonHalo.count,glassX-side*.3,h*.72,z,3.2,4.6,1,edgeColor);
+        }
         if((j+variant)%4===0) {
           const spire=1.7+mixSeed(seed+311)*2.8;
           boxAt(structure,structure.count,x,h+spire*.44,z,w*.18,spire,d*.24,0x284056);
@@ -420,7 +458,7 @@ function roadside(texture,cash=false) {
           }
         }
         if (mixSeed(seed+22)>.70) {
-          boxAt(windows,windows.count,x,h+.25,z,.10,.52,.10,0xff5462);
+          boxAt(windows,windows.count,x,h+.25,z,.10,.52,.10,mixSeed(seed+23)>.5?0xff2a3c:0x3d6bff);
         }
         const cols= Math.floor(w/1.8);
         const floors=Math.min(12,Math.floor(h/2.75));
@@ -428,7 +466,7 @@ function roadside(texture,cash=false) {
           const random=mixSeed(seed+a*32+floor*25+4);
           if(random<.31 || windows.count>=872) continue;
           const y=1.78+floor*2.65;
-          const tint=random>.93 ? 0xf1bd89 : random>.74 ? 0x88b2d1 : random>.54 ? 0x516e8e : 0x354859;
+          const tint=random>.95 ? 0xf1bd89 : random>.90 ? 0xff4b5c : random>.85 ? 0x4a78ff : random>.72 ? 0x88b2d1 : random>.54 ? 0x516e8e : body===0x3a0f1c || body===0x4a1424 ? 0x5a2233 : body===0x0d1b4a || body===0x13265e ? 0x223f8a : 0x354859;
           const paneW=facade===0?1.04:.59, paneH=facade===1?1.38:facade===2?.48:.83;
           boxAt(windows,windows.count,x+(a-(cols-1)/2)*1.5,y,z+d/2+.03,paneW,paneH,.05,tint);
           if(near && (floor+a)%3!==1) {
@@ -501,9 +539,11 @@ export class World {
     this.scene.fog=new T.FogExp2(0x383b53,.00335);
     this.camera=new T.PerspectiveCamera(cockpitFov(0,0),1,.09,850);
     this.camera.layers.enable(COCKPIT_LAYER);
+    this.camera.layers.enable(NAMETAG_LAYER);
     this.glassViewport=new T.Vector2();
     this.camera.rotation.order='YXZ';
     this.scene.add(this.camera);
+    this.nametags=new Nametags(this.scene);
     this.sky=backdrop();
     this.scene.add(this.sky);
     const ambient=new T.HemisphereLight(0xb8cdff,0x58434b,1.51);
@@ -534,6 +574,7 @@ export class World {
     this.road=wetHighway();
     this.scene.add(this.road);
     this.freeway=new FreewayScenery(this.scene);
+    this.tunnels=new FreewayTunnels(this.scene,this.glowTexture);
     this.cashScenery=new CashScenery(this.scene);
     this.mountainScenery=new MountainScenery(this.scene,this.glowTexture);
     this.mountainActive=false;
@@ -631,6 +672,7 @@ export class World {
     const phase=distance%48;
     for(let j=-3;j<(this.ultra?11:15);j++) {
       const ahead=j*48-phase;
+      if(tunnelAt(distance+ahead,10)) continue;
       for(const side of [-1,1]) {
         const bulbX=side*9.25;
         const poleX=freewayPoleX(side,ramps,distance+ahead);
@@ -660,6 +702,7 @@ export class World {
     this.sky.rotation.y=0;
     this.sky.material.uniforms.mountains.value=on?1:0;
     this.scene.fog.density=on?.0024:.00335;
+    this.tunnels.setVisible(!on);
   }
 
   selectRoadside(cashRun) {
@@ -752,13 +795,16 @@ export class World {
     this.vehicleBatches.forEach(mesh=>{mesh.count=0;});
     [this.shadows,this.lightFlares,this.reflections,this.indicators].forEach(mesh=>{mesh.count=0;});
     this.addVehicle(drive.x,0,0,0,0xa8b6bf,true,0,false,-drive.heading);
+    const tags=[];
     for(const car of drive.traffic) {
       const limit=this.ultra?380:460;
       if(car.s>limit || ((this.ultra || drive.runMode==='online') && car.s< -140)) continue;
       const demoOffset=demo ? -22:0;
       const point=frame.point(car.x,car.s+demoOffset);
       this.addVehicle(point.x,point.z,car.vx,trafficModel(car),car.color ? Number('0x'+car.color.slice(1)) : carColors[car.i%carColors.length],false,trafficBlinker(car),car.braking,point.yaw,car.isFriend);
+      if(car.isFriend && !demo) tags.push({id:car.id,name:car.name,color:car.color,s:car.s,distance:car.distance,x:point.x,y:2.15,z:point.z});
     }
+    this.nametags.update(tags);
     this.vehicleBatches.forEach(mesh=>{if(mesh.count) flush(mesh);});
     [this.shadows,this.lightFlares,this.reflections,this.indicators].forEach(mesh=>{if(mesh.count) flush(mesh);});
   }
@@ -853,7 +899,9 @@ export class World {
     const lampPhase=drive.distance%48;
     const lampDistance=Math.min(lampPhase,48-lampPhase);
     const onMountain=drive.runMode==='mountain' && !demo;
-    const cabinIllumination=onMountain ? 0 : Math.exp(-lampDistance*lampDistance/165);
+    const inTunnel=!onMountain && !demo && tunnelAt(drive.distance,-4);
+    const tunnelPhase=drive.distance%TUNNEL_LIGHT_SPACING-TUNNEL_LIGHT_SPACING/2;
+    const cabinIllumination=onMountain ? 0 : inTunnel ? .45+.4*Math.exp(-tunnelPhase*tunnelPhase/6) : Math.exp(-lampDistance*lampDistance/165);
     this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinIllumination);
     this.sky.position.copy(position);
     this.sky.material.uniforms.skyTime.value=clock;
@@ -888,6 +936,9 @@ export class World {
       this.road.material.uniforms.heading.value=Math.sin(heading)*.72;
       moveRoad(this.road,frame);
       this.freeway.update(frame,travel,ramps);
+      this.tunnels.update(frame,travel);
+      const tunnel=tunnelNear(travel);
+      this.road.material.uniforms.tunnel.value.set(tunnel ? tunnel.start-travel : 1e5,tunnel ? tunnel.end-travel : 1e5);
       this.cashScenery.update(frame,travel,ramps);
       const loop=travel%CHUNK;
       const index=Math.floor(travel/CHUNK);
@@ -905,7 +956,8 @@ export class World {
     this.road.material.uniforms.travel.value=travel%10560;
     this.road.material.uniforms.player.value=drive.x;
     this.road.material.uniforms.beams.value=demo?.78:1.00;
-    if(!this.ultra) {
+    this.rain.visible=!this.ultra && !(inTunnel && tunnelAt(drive.distance,-20));
+    if(this.rain.visible) {
       const attr=this.rain.geometry.attributes.position;
       for(let i=0;i<this.rainCount;i++) {
         const [sx,sy,sz]=this.rainSeeds[i];
