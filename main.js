@@ -26,7 +26,7 @@ mirrorFrames.forEach((frame,i)=>styleMirror(frame,i===1));
 let rearMirrors;
 const keys=new Set();
 const fingers=new Map();
-const options={mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'high',motionScale:1,showMirrors:true};
+const options={lookDown:0,mode:'loading',snap:true,driveMotion:0,wheelAngle:0,viewHeading:0,rpm:850,graphics:'high',motionScale:1,showMirrors:true};
 let cameraYaw=0;
 const hudFields=Object.fromEntries(['score','live-best','distance','speed','gear','combo']
   .map(id=>[id,$(id)]));
@@ -68,6 +68,7 @@ const online=new OnlineDrive({
     newRun('online');
   },
   error(text){showRoomStatus(text);},
+  waiting(){showRoomStatus('Waiting for the room server to wake up…',true);},
   disconnect(text){openOnline();showRoomStatus(text);},
   shiftBlocked(){shiftFeedbackUntil=elapsed+1;},
 });
@@ -127,6 +128,7 @@ function openSettings() {
   const paused=options.mode==='paused';
   let locked='';
   if(paused && drive.cashRun) locked='Traffic is fixed at '+drive.trafficDensity+'% for this Cash Run.';
+  if(paused && drive.mountain) locked='Traffic is off on the canyon stage.';
   if(paused && drive.runMode==='online') locked='Traffic is fixed at 75% while driving with friends.';
   settings.open(locked);
 }
@@ -149,6 +151,10 @@ function updateBest() {
 }
 function mode(state) {
   if(state!=='menu' && state!=='paused' && settingsDialog.open) settingsDialog.close();
+  if(state!=='playing') {
+    document.body.classList.remove('looking-down');
+    if(options.lookDown) {options.lookDown=0;options.snap=true;}
+  }
   options.mode=state;
   document.body.dataset.mode=state;
   $('pause-screen').hidden=state!=='paused';
@@ -438,7 +444,7 @@ function finish() {
   $(isOnline?'back':'retry').focus();
 }
 
-const driverKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space']);
+const driverKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyV','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space']);
 window.addEventListener('keydown',event=>{
   if(event.metaKey||event.ctrlKey||event.altKey||settingsDialog.open||codeDialog.open) return;
   const key=event.code;
@@ -582,6 +588,9 @@ function frame(ms) {
   }
   const animateMenu=menu && options.graphics!=='ultra';
   if(animateMenu || playing || connected || options.snap) {
+    const down=playing && active('KeyV');
+    options.lookDown=options.snap ? Number(down) : ease(options.lookDown,Number(down),12,dt);
+    document.body.classList.toggle('looking-down',down);
     const viewDrive=menu ? preview : drive;
     const roadYaw=routeHeading(viewDrive.distance);
     // On the mountain stage the view is locked to the car, as in a real cabin.
@@ -629,7 +638,9 @@ async function loadWebGLRenderer() {
 }
 
 async function selectRenderer() {
-  compatibilityWorld??=new CompatibilityWorld($('world-2d'));
+  compatibilityWorld??=new CompatibilityWorld($('world-2d'),()=>{
+    if(world===compatibilityWorld && options.mode!=='playing') options.snap=true;
+  });
   if(webglWorld) {
     activateRenderer(webglWorld,'webgl');
     return;

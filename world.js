@@ -1,10 +1,13 @@
+import { BLOCK,buildBlock,crossing } from './districts.js';
+import { cabinExposure, reflectedLight, underbodyShadow } from './illumination.js';
+import { landscape } from './landscape.js';
 import * as T from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { clamp, ease, trafficBlinker, MAX_TRAFFIC_COUNT, MAX_SPEED, PLAYER_CAR_SCALE } from './driving.js';
 import { SceneMirrors, PLAYER_EXTERIOR_LAYER } from './scene-mirrors.js';
-import { cockpitFov, DRIVER_SEAT_X } from './cockpit-camera.js';
-import { TRAFFIC_MODELS, trafficModel } from './traffic-visuals.js';
+import { cockpitFov, driverFraming, DRIVER_HEIGHT, DOWN_SLOPE, DRIVER_SEAT_X } from './cockpit-camera.js';
+import { TRAFFIC_MODELS, trafficModel, SPORT_INDEX, rimCenter, rollingAlloy } from './traffic-visuals.js';
 import { GLASS_LAYER, loadCockpit } from './cockpit.js';
 import { routeFrame } from './route.js';
 import { FreewayScenery, moveRoad } from './freeway-world.js';
@@ -12,14 +15,14 @@ import { cashRampsNear, freewayPoleX } from './cash-run.js';
 import { CashScenery } from './cash-scenery.js';
 import { MountainScenery } from './mountain-world.js';
 import { Nametags, NAMETAG_LAYER } from './nametags.js';
-import { FreewayTunnels, tunnelAt, tunnelNear, TUNNEL_LIGHT_SPACING } from './freeway-tunnels.js';
+import { FreewayTunnels, tunnelAt, tunnelNear } from './freeway-tunnels.js';
 
 const COCKPIT_LAYER = 2;
 
 const unit = new T.BoxGeometry(1,1,1);
 const plane = new T.PlaneGeometry(1,1);
-const carColors = [0x526989, 0x773343, 0x8c9499, 0x28495e, 0x655a48, 0x304344,
-  0x365e50, 0x514872, 0x786e75, 0x395077, 0x7a5247, 0x5b6642];
+const carColors = [0x343842, 0x851522, 0xd5d7d7, 0x122034, 0x928779, 0x1f2124,
+  0x244641, 0xd3d1cb, 0x66676b, 0x203d60, 0x983c25, 0x101316];
 const calc = new T.Object3D();
 const white = new T.Color(0xffffff);
 const scratchColor = new T.Color();
@@ -82,10 +85,12 @@ function makeBeam() {
   return new T.CanvasTexture(c);
 }
 
-function backdrop() {
+function backdrop(panorama) {
+  panorama.wrapS=T.MirroredRepeatWrapping;
+  // The panorama is already display-referred, like the asphalt shader.
   const mat = new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false, fog:false,
-    uniforms:{skyTime:{value:0},detail:{value:1},mountains:{value:0}},
+    uniforms:{skyTime:{value:0},panorama:{value:panorama},mountains:{value:0}},
     vertexShader:`
       varying vec3 direction;
       void main(){
@@ -96,7 +101,8 @@ function backdrop() {
     `,
     fragmentShader:`
       varying vec3 direction;
-      uniform float skyTime,detail,mountains;
+      uniform float skyTime,mountains;
+      uniform sampler2D panorama;
       float rand(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float skyNoise(vec2 p){
         vec2 cell=floor(p);
@@ -107,105 +113,13 @@ function backdrop() {
       }
       void main(){
         vec3 ray=normalize(direction);
-        float y=max(ray.y,0.);
         float az=atan(ray.x,-ray.z);
-        vec3 color=mix(vec3(.188,.202,.334),vec3(.024,.044,.101),smoothstep(0.,.32,y));
-        color=mix(color,vec3(.014,.022,.056),smoothstep(.30,.80,y));
-        float city=exp(-abs(ray.y-.012)*21.)*pow(max(0.,dot(normalize(vec3(.14,0.,-1.)),ray)),6.);
-        color+=vec3(.089,.058,.137)*city;
-
-        vec2 field=vec2(az*132.,ray.y*98.);
-        vec2 id=floor(field);
-        vec2 point=vec2(.13+.74*rand(id+6.),.13+.74*rand(id+2.));
-        float star=(1.-smoothstep(.046,.20,length(fract(field)-point)))*step(.947,rand(id));
-        float flicker=.78+.22*sin(skyTime*.55+rand(id+14.)*6.283);
-        color+=mix(vec3(.45,.65,.94),vec3(1.,.78,.59),rand(id+9.))*star*flicker*smoothstep(.045,.29,y);
-        vec2 fine=vec2(az*224.,ray.y*188.);
-        float grains=step(.982,rand(floor(fine)))*(1.-smoothstep(.038,.15,length(fract(fine)-.5)));
-        float dust=exp(-pow((y-(.32-.13*az))*6.8,2.));
-        color+=vec3(.25,.19,.34)*(grains*.82+dust*.10)*smoothstep(.025,.25,y);
-        float sweep=sin(az*5.6+skyTime*.12)*.057+sin(az*13.7-skyTime*.065)*.024;
-        float ribbon=ray.y-(.24+sweep);
-        float curtain=pow(.52+.48*sin(az*62.+sin(az*12.)*4.+skyTime*.07),2.);
-        float veil=exp(-abs(ribbon)*24.)*smoothstep(-.80,.35,cos(az*2.7+.4));
-        color+=mix(vec3(.11,.035,.184),vec3(.022,.181,.215),smoothstep(-.18,.49,az))
-          *veil*(.51+.49*curtain);
-        if(detail>.5){
-          float echo=exp(-abs(ribbon-.071-.015*sin(az*21.))*37.);
-          color+=vec3(.034,.091,.137)*echo*curtain*smoothstep(-.9,.11,cos(az*3.7-.3));
-          vec2 wind=vec2(az*13.+skyTime*.022,y*43.);
-          float cloud=skyNoise(wind)*.61+skyNoise(wind*2.08+7.)*.26+skyNoise(wind*4.12-8.)*.13;
-          float shelf=exp(-pow((y-.105)*8.6,2.))*smoothstep(.18,.63,cloud);
-          color=mix(color,vec3(.060,.073,.118),shelf*.68);
-          color+=mix(vec3(.118,.049,.125),vec3(.037,.098,.154),smoothstep(-.3,.7,az))
-            *shelf*(1.-smoothstep(.08,.26,y))*.55;
-        }
-        if(detail>1.5){
-          // High only: a second, finer star field and a distant city skyline
-          // on the horizon with lit windows, rooftop beacons and city haze.
-          vec2 tiny=vec2(az*410.,ray.y*360.);
-          float twinkle=.6+.4*sin(skyTime*1.3+rand(floor(tiny)+3.)*40.);
-          color+=vec3(.55,.62,.80)*step(.991,rand(floor(tiny)))
-            *(1.-smoothstep(.05,.22,length(fract(tiny)-.5)))*twinkle*smoothstep(.06,.3,y)*.7;
-          color+=vec3(.105,.062,.13)*exp(-y*26.)*.55;
-          if(mountains<.5) for(int layer=0;layer<2;layer++){
-            float l=float(layer);
-            float width=90.+l*70.;
-            float col=floor(az*width+l*31.);
-            float cluster=.45+.55*smoothstep(-1.3,.5,cos(az*1.4-.25+l*.8));
-            float top=(.010+.050*pow(rand(vec2(col,3.+l)),2.4)*cluster)*(1.-l*.42);
-            float inside=step(ray.y,top)*step(-.01,ray.y);
-            vec2 win=vec2(az*width*9.,ray.y*(820.-l*260.));
-            vec2 cell=floor(win);
-            float lit=step(.74,rand(cell+col*7.))*step(.28,fract(win.x))*step(.32,fract(win.y));
-            vec3 warm=mix(vec3(.95,.70,.45),vec3(.55,.75,1.),rand(cell+1.));
-            vec3 body=mix(vec3(.028,.032,.058),vec3(.075,.070,.11),l);
-            vec3 tower=body+warm*lit*(.30-l*.12)*smoothstep(.002,.008,top-ray.y);
-            float beacon=step(.82,rand(vec2(col,9.)))*exp(-length(vec2(fract(az*width+l*31.)-.5,(ray.y-top-.0016)*width*1.2))*9.)
-              *(.5+.5*sin(skyTime*2.4+col));
-            color=mix(color,tower,inside*(1.-l*.35));
-            color+=vec3(1.,.18,.22)*beacon*.9;
-          }
-        }
-
-        vec3 planet=normalize(vec3(.42,.30,-1.));
-        vec2 q=vec2(dot(ray,normalize(vec3(1.,0.,.42))),dot(ray,vec3(-.10,.959,.247)));
-        vec2 tilted=mat2(.94,-.342,.342,.94)*q;
-        float r=length(q);
-        float ring=length(tilted*vec2(1.,3.65));
-        float rings=smoothstep(.047,.051,ring)*(1.-smoothstep(.084,.092,ring))
-          *(.56+.44*sin(ring*1020.)*sin(ring*1020.))
-          *(1.-.72*exp(-pow((ring-.065)*460.,2.)));
-        float face=1.-smoothstep(.034,.0355,r);
-        float sphere=sqrt(max(0.,1.-dot(q,q)/.001225));
-        float terminator=smoothstep(-.82,.65,sphere*.74-q.x*22.+q.y*14.);
-        float band=.72+.20*sin(q.y*380.+sin(q.x*85.)*1.5)+.08*sin(q.y*1120.-sphere*2.3);
-        float planetView=smoothstep(.96,.995,dot(planet,ray));
-        color+=vec3(.07,.125,.20)*exp(-r*19.)*planetView;
-        color=mix(color,vec3(.17,.285,.45)*band*terminator+vec3(.036,.055,.12),face*planetView);
-        color+=mix(vec3(.42,.27,.53),vec3(.30,.60,.69),smoothstep(-.032,.061,tilted.x))
-          *rings*planetView*(1.-face*step(0.,tilted.y))*.68;
-        color+=vec3(.12,.28,.46)*exp(-abs(r-.035)*600.)*planetView*.52;
-
-        vec3 moon=normalize(vec3(-.34,.22,-1.));
-        float angle=length(cross(moon,ray));
-        float visible=step(.90,dot(moon,ray));
-        float moonDisk=visible*(1.-smoothstep(.012,.0134,angle));
-        float crescent=1.-smoothstep(.0115,.0142,length(cross(normalize(vec3(-.35,.225,-1.)),ray)));
-        float moonLight=moonDisk*(.19+.81*(1.-crescent));
-        color+=vec3(.46,.61,.80)*moonLight*.63+vec3(.024,.061,.093)*visible*exp(-angle*54.);
-        for(int i=0;i<2;i++){
-          float f=float(i);
-          float phase=fract(skyTime*(.035+f*.007)+.34+f*.41);
-          float x=-.85+phase*1.7;
-          float dy=ray.y-(.16+f*.27+.080*x);
-          float dx=az-x;
-          vec2 delta=vec2(dx,dy);
-          float pulse=smoothstep(.035,.13,phase)*(1.-smoothstep(.84,.97,phase));
-          float head=exp(-length(delta*vec2(1.,1.5))*380.);
-          float trail=exp(-abs(dy+.080*dx)*620.)*exp(min(0.,dx)*58.)*step(dx,0.)*step(-.105,dx);
-          color+=mix(vec3(.38,.69,1.),vec3(.72,.33,.83),f)*pulse*(head*.92+trail*.50);
-        }
+        float altitude=asin(clamp(ray.y,-1.,1.));
+        // Mirrored longitude repeats on the reverse hemisphere, away from
+        // the forward field. Blend to the zenith outside the photo.
+        vec2 uv=vec2(.5+az/3.14159265,.036+altitude*1.24);
+        vec3 color=texture2D(panorama,uv).rgb;
+        color=mix(color,vec3(.022,.043,.080),smoothstep(.65,.86,altitude));
         if(mountains>.5){
           // Mountain stage: two layers of ridgelines against the night sky.
           vec2 around=vec2(cos(az),sin(az));
@@ -243,15 +157,20 @@ function backdrop() {
 }
 
 function wetHighway() {
+  const pavement=new T.TextureLoader().load(globalThis.NIGHTSHIFT_CABIN?.pavement ??
+    new URL('./assets/pavement.webp',document.baseURI).href);
+  pavement.wrapT=T.RepeatWrapping;
+  pavement.anisotropy=8;
   const material = new T.ShaderMaterial({
-    uniforms: { travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0}, highDetail:{value:0}, rainTime:{value:0}, tunnel:{value:new T.Vector2(1e5,1e5)} },
+    uniforms: { pavement:{value:pavement}, bridge:{value:1e5}, travel:{value:0}, player:{value:0}, beams:{value:1}, heading:{value:0}, lowDetail:{value:0}, highDetail:{value:0}, rainTime:{value:0}, tunnel:{value:new T.Vector2(1e5,1e5)} },
     vertexShader:`
       varying vec3 road;
       void main(){road=vec3((uv.x-.5)*22.7,0.,160.-uv.y*1050.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
     `,
     fragmentShader:`
-      uniform float travel,player,beams,heading,lowDetail,highDetail,rainTime;
+      uniform float travel,player,beams,heading,lowDetail,highDetail,rainTime,bridge;
       uniform vec2 tunnel;
+      uniform sampler2D pavement;
       varying vec3 road;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
       float noise(vec2 p){
@@ -268,13 +187,14 @@ function wetHighway() {
         float z=-road.z+travel;
         float x=road.x;
         float side=abs(x);
+        vec3 base=texture2D(pavement,vec2(x/22.7+.5,z/48.)).rgb;
         if(lowDetail>.5){
           float ahead=max(0.,-road.z);
           float edge=1.-smoothstep(9.,10.25,side);
-          float dash=1.-smoothstep(5.7,5.85,mod(z+1.,13.2));
+          float dash=1.-smoothstep(3.43,3.58,mod(z,13.2));
           float marks=line(abs(mod(x,3.65)-1.825),.064)*dash*(1.-step(7.25,side));
           marks+=line(abs(side-9.2),.085)*.85;
-          vec3 c=mix(vec3(.075,.087,.114),vec3(.141,.154,.185),edge);
+          vec3 c=base*mix(.73,.92,edge);
           float laneLight=1.-smoothstep(.9,2.8+ahead*.064,abs(x-player-heading*ahead));
           float beam=laneLight*smoothstep(2.,9.,ahead)*(1.-smoothstep(36.,110.,ahead))*beams;
           c+=vec3(.115,.151,.208)*beam;
@@ -283,218 +203,203 @@ function wetHighway() {
           gl_FragColor=vec4(mix(c,vec3(.14,.165,.243),smoothstep(80.,435.,ahead)),1.);
           return;
         }
-        float joint=abs(mod(z+23.,46.)-23.);
+
         // Inside a tunnel the road is dry and lit from the ceiling.
         float inside=smoothstep(tunnel.x-2.,tunnel.x+6.,-road.z)*(1.-smoothstep(tunnel.y-6.,tunnel.y+2.,-road.z));
         float wet=noise(vec2(x*1.33,z*.15))*(1.-inside*.75);
         float puddles=smoothstep(.34,.72,wet*.72+noise(vec2(x*.77,z*.047))*.28);
-        float grit=noise(vec2(x*10.9,z*4.9))-.5;
-        float fleck=(hash(floor(vec2(x*46.,z*41.)))-.5)*.035;
-        float closeFade=1.-smoothstep(18.,82.,abs(road.z));
-        float edge=1.-smoothstep(9.0,10.25,side);
-        float laneWear=smoothstep(.13,.26,abs(abs(mod(x,3.65)-1.825)-.81));
-        vec3 asphalt=mix(vec3(.100,.111,.137),vec3(.145,.150,.161),wet*.39);
-        asphalt-=vec3(.01,.014,.018)*(1.-laneWear);
-        vec3 c=mix(vec3(.072,.079,.098),asphalt,edge);
-        c+=(grit*.035+fleck)*closeFade;
+        float closeFade=1.-smoothstep(11.,64.,abs(road.z));
+        float grit=base.r-.15;
+        float edge=smoothstep(8.93,10.54,side);
+        float repairs=noise(vec2(floor(x/3.65+.5),z*.053));
+        float wheel=abs(abs(mod(x+1.825,3.65)-1.825)-.815);
+        float polished=1.-smoothstep(.03,.41,wheel);
+        vec3 c=base*(.76+repairs*.17-edge*.23);
+        c*=mix(1.,.72,inside);
         // White broken stripes at ±1.825 and ±5.475.
-        float dash=1.-smoothstep(5.7,5.85,mod(z+1.,13.2));
+        float dash=1.-smoothstep(3.43,3.58,mod(z,13.2));
         float marks=line(abs(mod(x,3.65)-1.825),.045)*dash*(1.-step(7.25,side));
-        marks+=line(abs(side-9.2),.061)*.78;
-        c=mix(c,vec3(.48,.515,.57),clamp(marks,0.,1.));
-        c+=vec3(.22,.12,.025)*line(abs(side-9.51),.039);
-        float reflectors=(1.-smoothstep(.070,.22,abs(mod(z+3.,13.2)-6.6)))
+        marks+=line(abs(side-9.2),.061)*.89*step(0.,x);
+        c=mix(c,vec3(.54,.546,.55)+grit*.94,clamp(marks,0.,1.));
+        c+=vec3(.52,.344,.062)*line(abs(x+9.2),.064);
+        float reflectors=(1.-smoothstep(.045,.113,abs(mod(z,13.2)-5.1)))
           *line(abs(mod(x,3.65)-1.825),.059)*(1.-step(7.25,side));
-        c+=vec3(.49,.58,.70)*reflectors*closeFade;
-        c*=1.-line(joint,.10)*.26;
+        c+=vec3(.89,.88,.81)*reflectors*(1.-smoothstep(19.,99.,abs(road.z)));
+
         float lamps=abs(mod(z+24.,48.)-24.);
-        float street=1./(1.+pow(lamps*.12,2.)+pow((side-8.7)*.26,2.))*(1.-inside);
-        float curb=exp(-pow((side-8.1)*1.12,2.));
-        float streak=exp(-lamps*.042)*curb*(.55+.45*puddles);
-        float film=pow(puddles,2.)*(.6+.4*noise(vec2(x*5.,z*.12)));
-        vec3 neonTint=mix(vec3(.066,.184,.234),vec3(.218,.080,.209),smoothstep(-4.,4.,x));
-        c+=vec3(.105,.157,.205)*street + neonTint*streak*(.39+film*1.35);
-        c+=vec3(.047,.061,.108)*film*(1.-smoothstep(90.,210.,abs(road.z)));
-        // Soft neon spill from the barrier strips: blue on the left, red on the right.
-        vec3 spill=x<0. ? vec3(.07,.15,.55) : vec3(.55,.06,.18);
-        c+=spill*exp(-pow((side-9.5)*1.7,2.))*(.22+film*.9)*(1.-smoothstep(120.,320.,abs(road.z)));
+        float street=1./(1.+pow(abs(lamps*.12),2.)+pow(abs((side-8.7)*.26),2.))*(1.-inside);
+        float film=(.18+.46*polished+.36*puddles)*(.34+.66*noise(vec2(x*4.,z*.11)))*(1.-inside);
+        c+=vec3(.148,.121,.090)*street*(.45+3.7*base.r);
+        // Reflect the lamp at the intersection of the viewing ray with
+        // its virtual source below the asphalt. The streak follows the eye.
+        float depth=max(.1,-road.z);
+        float ratio=1.29/(6.45+1.29);
+        float driver=player-.43;
+        float station=mod(travel+depth/ratio+24.,48.)-24.;
+        float grazing=pow(1.-1.29/sqrt(depth*depth+1.29*1.29),5.);
+        float rough=.22+.78*(1.-film);
+        float scatter=mix(clamp(base.g*4.2,.12,.93),.68,1.-closeFade);
+        float offset=(grit*.98)*rough*closeFade;
+        float highlight=0.;
+        for(int i=0;i<2;i++){
+          float source=mix(-9.25,9.25,float(i));
+          float lateral=x-mix(driver,source,ratio)+offset;
+          float d=lateral/(.063+depth*(.008+.009*rough));
+          float longitudinal=station/(5.+depth*.53+rough*4.);
+          float lobe=exp(-longitudinal*longitudinal);
+          highlight+=lobe*(.74*exp(-d*d)+.26*exp(-.098*d*d));
+        }
+        c+=vec3(.68,.54,.39)*highlight*scatter*(.15+.76*film)*(.38+.62*grazing)*
+             (1.-smoothstep(14.,74.,depth))*(1.-inside);
+        vec3 skyTint=mix(vec3(.038,.058,.088),vec3(.124,.112,.116),smoothstep(-11.,9.,x));
+        c+=skyTint*grazing*(.28+.72*film)*(1.-inside)*(1.-smoothstep(65.,200.,depth));
         float cell=mod(z,12.)-6.;
-        float overhead=exp(-cell*cell/22.)*(exp(-pow((side-4.2)*.38,2.))+.35);
-        c+=inside*(vec3(.055,.06,.07)+vec3(.15,.165,.18)*overhead);
+        float overhead=exp(-cell*cell/22.)*(exp(-pow(abs((side-4.2)*.38),2.))+.35);
+        c+=inside*(vec3(.055,.06,.07)+vec3(.19,.168,.139)*overhead);
         if(highDetail>.5){
-          // High only: long lamp reflections that stretch toward the driver
-          // across the wet lanes, and rain rings rippling in the puddles.
-          float toLamp=mod(z+24.,48.)-24.;
-          float behind=step(toLamp,0.)*exp(toLamp*.085);
-          float shimmer=.65+.35*noise(vec2(x*2.6,z*1.4-rainTime*3.));
-          float column=exp(-pow((side-8.55)*1.35,2.))+exp(-pow((side-7.2)*1.9,2.))*.35;
-          c+=vec3(.30,.42,.55)*column*behind*shimmer*(.35+film*1.4)*(1.-smoothstep(60.,180.,abs(road.z)));
           vec2 drop=vec2(x,z)*1.25;
           vec2 dropCell=floor(drop);
           float age=fract(rainTime*.9+hash(dropCell));
           float ring=length(fract(drop)-.25-.5*vec2(hash(dropCell+3.),hash(dropCell+7.)))-age*.42;
           float ripple=exp(-ring*ring*900.)*(1.-age)*step(.45,hash(dropCell+11.));
-          c+=vec3(.20,.26,.34)*ripple*puddles*(1.-smoothstep(6.,28.,abs(road.z)));
+          c+=vec3(.022,.027,.032)*ripple*puddles*(1.-smoothstep(6.,28.,abs(road.z)));
           c+=vec3(.05,.06,.085)*pow(film,3.)*exp(-max(0.,-road.z)*.01);
         }
         float ahead=max(0.,-road.z);
         float center=player+heading*ahead;
         float lateral=x-center;
-        float spread=.82+ahead*.064;
-        float left=exp(-pow((lateral+.83)/spread,2.));
-        float right=exp(-pow((lateral-.83)/(spread*1.17),2.));
-        float wash=smoothstep(1.5,9.,ahead)*(1.-smoothstep(28.,92.,ahead));
+        float spread=1.09+ahead*.079;
+        float left=exp(-pow(abs((lateral+.83)/spread),2.));
+        float right=exp(-pow(abs((lateral-.83)/(spread*1.17)),2.));
+        float wash=smoothstep(2.1,7.5,ahead)*(1.-smoothstep(28.,92.,ahead));
         float spec=film*exp(-ahead*.016);
         float beamsOn=(left*.43+right*.57)*wash*beams;
-        c+=vec3(.16,.22,.31)*beamsOn*(.95+spec*.95+marks*.56);
+        c+=vec3(.154,.168,.186)*beamsOn*(.40+base.r*3.62+spec*.6+marks*.87);
+        float shade=1.-smoothstep(5.5,10.5,abs(-road.z-bridge));
+        c*=1.-shade*.29;
         float horizon=1.-exp(-pow(abs(road.z)*.0045,1.3));
-        vec3 haze=mix(vec3(.133,.159,.238),vec3(.232,.175,.187),street*.27);
+        vec3 haze=mix(vec3(.18,.213,.251),vec3(.232,.175,.187),street*.27);
         c=mix(c,haze,horizon);
         gl_FragColor=vec4(c,1.);
       }
     `
   });
-  const road = new T.Mesh(new T.PlaneGeometry(22.7,1050,1,80),material);
+  const road = new T.Mesh(new T.PlaneGeometry(22.7,1050,1,155),material);
   road.frustumCulled=false;
   return road;
 }
 
-const CHUNK = 144;
-// Neon palette for the 405/I-5 skyline: the original cyan and violet joined by
-// deep blue, red and hot pink. Each sign color has a softer crown tint.
-const NEON = [
-  {edge:0x43cfed,crown:0x72aecb},
-  {edge:0xc061de,crown:0xa77dbb},
-  {edge:0x2f5bff,crown:0x4f74ff},
-  {edge:0xff2a3c,crown:0xff5a66},
-  {edge:0xff3fa4,crown:0xe46cb1},
-  {edge:0x1f8cff,crown:0x5aa4ff},
-];
-// Facade bodies: slate, plus deep navy and oxblood towers.
-const BODY = [0x202938,0x292b39,0x192536,0x303348,0x0d1b4a,0x13265e,0x3a0f1c,0x4a1424];
-const RAIN_BASE = 126, RAIN_MAX = 300;
-function roadside(texture,cash=false) {
-  const patterns = [];
-  for (let variant=0;variant<4;variant++) {
-    const group = new T.Group();
-    const structure = batch(unit,makeBasic(0xffffff),560);
-    const windows = batch(unit,makeBasic(0xffffff),880);
-    const neon = batch(unit,new T.MeshBasicMaterial({color:0xffffff,toneMapped:false}),460);
-    const neonHalo = batch(plane,new T.MeshBasicMaterial({map:texture,transparent:true,
-      depthWrite:false,blending:T.AdditiveBlending,opacity:.43,toneMapped:false}),96);
-    neonHalo.name='neon halo';
-    const terrain = new T.Mesh(new T.PlaneGeometry(238,CHUNK), makeBasic(0x101723));
+const CHUNK=BLOCK;
+const RAIN_BASE=48,RAIN_MAX=102;
+function roadside(cash=false) {
+  const surfaces=new Map();
+  for(const kind of ['office','flats','depot','tower','canopy','palm','pylon','ridge0','ridge1']){
+    const map=new T.CanvasTexture(landscape(kind));
+    map.colorSpace=T.SRGBColorSpace;
+    map.anisotropy=4;
+    const solid=['office','flats','depot','tower'].includes(kind);
+    surfaces.set(kind,{shape:solid?unit:plane,material:new T.MeshBasicMaterial({
+      map,side:solid?T.FrontSide:T.DoubleSide,toneMapped:false,alphaTest:solid?0:.23,
+    })});
+  }
+  const base=new T.PlaneGeometry(650,CHUNK+6);
+  const ground=makeBasic(0x141c1d);
+  const trimMaterial=new T.MeshBasicMaterial({toneMapped:false});
+  return Array.from({length:7},()=>{
+    const group=new T.Group();
+    const pieces=new Map();
+    for(const [kind,{shape,material}] of surfaces){
+      const capacity=kind==='canopy'?92:kind.startsWith('ridge')||kind==='pylon'?2:30;
+      const mesh=batch(shape,material,capacity);
+      pieces.set(kind,mesh);
+      group.add(mesh);
+    }
+    const trim=batch(unit,trimMaterial,140);
+    const terrain=new T.Mesh(base,ground);
     terrain.rotation.x=-Math.PI/2;
-    terrain.position.set(0,-.018,-CHUNK/2);
-    group.add(terrain,structure,windows,neon,neonHalo);
-    for (const side of [-1,1]) {
-      const setback=cash && side===1 ? 30 : 0;
-      for(let j=0;j<13;j++) {
-        const seed=variant*163+side*37+j*8;
-        const near=j<6;
-        const h=(near?5:12)+mixSeed(seed+2)*(near?17:36);
-        const x=side*((near?21:41)+mixSeed(seed+3)*(near?9:35))+setback;
-        const d=7+mixSeed(seed+6)*12;
-        const w=5+mixSeed(seed+5)*10;
-        const z=-10-(j%(near?6:7))*(near?23:20)-mixSeed(seed)*8;
-        const body=BODY[Math.floor(mixSeed(seed+8)*BODY.length)];
-        boxAt(structure,structure.count,x,h/2-.1,z,w,h,d,body);
-        const facade=(j+variant+(side===1?2:0))%4;
-        const roofHeight=.45+mixSeed(seed+31)*1.15;
-        boxAt(structure,structure.count,x,h-.11,z,w+.33,.27,d+.27,0x2a3447);
-        boxAt(structure,structure.count,x+w*.13,h+roofHeight*.46,z+d*.09,w*.49,roofHeight,d*.37,0x253344);
-        const glassX=x-side*(w*.5+.028);
-        const sign=NEON[Math.floor(mixSeed(seed+37)*NEON.length)];
-        const edgeColor=sign.edge, crownColor=sign.crown;
-        const accent=NEON[(Math.floor(mixSeed(seed+41)*NEON.length)+3)%NEON.length].edge;
-        const faceZ=z+d*.5+.042;
-        boxAt(neon,neon.count,glassX,h-.17,z,.052,.086,d*.86,crownColor);
-        boxAt(neon,neon.count,x,h-.17,faceZ,w*.89,.086,.055,crownColor);
-        // Neon floor bands wrap the street-facing and road-facing sides.
-        const bands=near ? 1+Math.floor(mixSeed(seed+43)*3) : Math.floor(mixSeed(seed+43)*3);
-        for(let band=0;band<bands;band++) {
-          const y=h*(.3+band*.22)+mixSeed(seed+47+band)*1.2;
-          if(y>h-1) break;
-          const color=band%2 ? accent : edgeColor;
-          boxAt(neon,neon.count,x,y,faceZ,w*.98,.07,.05,color);
-          boxAt(neon,neon.count,glassX,y,z,.05,.07,d*.98,color);
-        }
-        // Far towers get glowing corner pillars so the skyline reads in color.
-        if(!near && mixSeed(seed+53)>.35) {
-          for(const corner of [-1,1]) boxAt(neon,neon.count,glassX,h*.5,z+corner*d*.49,.06,h*.96,.06,edgeColor);
-          boxAt(neonHalo,neonHalo.count,glassX-side*.3,h*.72,z,3.2,4.6,1,edgeColor);
-        }
-        if((j+variant)%4===0) {
-          const spire=1.7+mixSeed(seed+311)*2.8;
-          boxAt(structure,structure.count,x,h+spire*.44,z,w*.18,spire,d*.24,0x284056);
-          boxAt(neon,neon.count,x,h+spire-.07,z,.13,.98,.12,edgeColor);
-          boxAt(neonHalo,neonHalo.count,x,h+spire+.16,z+.12,2.4,2.75,1,edgeColor);
-        }
-        if(near) {
-          const plinth=Math.min(2.7,h*.27);
-          boxAt(structure,structure.count,x,plinth*.5-.09,z,w+.34,plinth,d+.33,0x283341);
-          if(facade===0 || facade===2) {
-            boxAt(structure,structure.count,glassX-side*.45,plinth+.13,z,1.16,.26,d*.69,0x3b4654);
-            boxAt(windows,windows.count,glassX-side*1.03,plinth-.02,z,.034,.064,d*.62,0x91a6b8);
-          }
-          if(facade===1 || facade===3) {
-            for(let rib=-2;rib<=2;rib++) {
-              boxAt(structure,structure.count,glassX-side*.035,h*.52,z+rib*d*.16,.12,h*.83,.10,0x384c5e);
-              boxAt(structure,structure.count,x+rib*w*.16,h*.52,faceZ+.03,.11,h*.83,.10,0x304355);
-            }
-          }
-          for(let tier=1;tier<=2;tier++) {
-            boxAt(structure,structure.count,glassX,h*tier/3,z,.035,.16,d*.94,0x354254);
-          }
-          for(const sideZ of [-1,1]) {
-            const depth=z+sideZ*d*.38;
-            boxAt(neon,neon.count,glassX,h*.51,depth,.070,h*.77,.082,edgeColor);
-          }
-          boxAt(neon,neon.count,x+w*.37,h*.54,faceZ,.084,h*.77,.063,edgeColor);
-          boxAt(neonHalo,neonHalo.count,x+w*.37,h*.83,faceZ+.04,2.7,3.8,1,edgeColor);
-          if((j+variant)%3===1) {
-            boxAt(structure,structure.count,glassX-side*.22,h*.37,z,.48,h*.23,d*.63,0x213b55);
-            boxAt(neon,neon.count,glassX-side*.47,h*.48,z,.055,.095,d*.60,edgeColor);
-          }
-        }
-        if (mixSeed(seed+22)>.70) {
-          boxAt(windows,windows.count,x,h+.25,z,.10,.52,.10,mixSeed(seed+23)>.5?0xff2a3c:0x3d6bff);
-        }
-        const cols= Math.floor(w/1.8);
-        const floors=Math.min(12,Math.floor(h/2.75));
-        for(let a=0;a<cols;a++) for(let floor=0;floor<floors;floor++) {
-          const random=mixSeed(seed+a*32+floor*25+4);
-          if(random<.31 || windows.count>=872) continue;
-          const y=1.78+floor*2.65;
-          const tint=random>.95 ? 0xf1bd89 : random>.90 ? 0xff4b5c : random>.85 ? 0x4a78ff : random>.72 ? 0x88b2d1 : random>.54 ? 0x516e8e : body===0x3a0f1c || body===0x4a1424 ? 0x5a2233 : body===0x0d1b4a || body===0x13265e ? 0x223f8a : 0x354859;
-          const paneW=facade===0?1.04:.59, paneH=facade===1?1.38:facade===2?.48:.83;
-          boxAt(windows,windows.count,x+(a-(cols-1)/2)*1.5,y,z+d/2+.03,paneW,paneH,.05,tint);
-          if(near && (floor+a)%3!==1) {
-            const depth=-d*.39+(a+.5)*(d*.75/cols);
-            boxAt(windows,windows.count,glassX,y,z+depth,.047,paneH,.86,tint);
+    terrain.position.set(0,-.32,-CHUNK/2);
+    group.add(terrain,trim);
+    group.populate=index=>{
+      if(group.block===index)return;
+      group.block=index;
+      trim.count=0;
+      for(const mesh of pieces.values())mesh.count=0;
+      for(const {kind,x,s,w,h,depth,yaw,tone} of buildBlock(index,cash)){
+        const mesh=pieces.get(kind);
+        const tree=kind==='canopy';
+        boxAt(mesh,mesh.count,x,h*(tree?.426:.5)-.2,-s,w,h,depth,tone,yaw);
+        if(tree)boxAt(mesh,mesh.count,x,h*.29,-s,w*.89,h*.74,depth,0x92979a,yaw+1.46);
+        if(depth>1){
+          boxAt(trim,trim.count,x,h-.22,-s,w+.4,.45,depth+.4,0x39424c,yaw);
+          boxAt(trim,trim.count,x+w*.14,h+.43,-s,w*.33,1.4,depth*.45,0x242c36,yaw);
+          if(h>28)boxAt(trim,trim.count,x+w*.14,h+1.22,-s,.28,.4,.28,0xf6482f);
+          if(kind==='tower'){
+            boxAt(trim,trim.count,x,h+1.38,-s,w*.79,2.21,depth*.76,0x313949,yaw);
+            boxAt(trim,trim.count,x,h+2.53,-s,w*.8,.14,depth*.77,0xb8cce1,yaw);
           }
         }
       }
-    }
-    [structure,windows,neon,neonHalo].forEach(flush);
-    patterns.push(group);
-  }
-  return patterns;
+      group.bridge=crossing(index);
+      if(group.bridge){
+        const z=-CHUNK/2;
+        const beam=(x,y,d,w,h,l,color)=>boxAt(trim,trim.count,x,y,z+d,w,h,l,color);
+        beam(0,7.21,0,116,1.3,14,0x383b40);
+        beam(0,6.57,0,116,.26,14.1,0x151a21);
+        beam(0,7.92,0,116,.26,14.4,0x757270);
+        for(const z0 of [6.88,-6.88])beam(0,8.46,z0,116,.85,.23,0x464849);
+        for(const side of [-1,1]){
+          for(let d=-5;d<7;d+=5){
+            const x=side===1&&cash?48:15;
+            beam(side*x,3.16,d,1.52,6.84,1.64,0x363638);
+            beam(side*x,5.88,d,3.45,1.1,1.95,0x454549);
+          }
+          for(let n=1;n<=14;n++)beam(side*n*2.9,9.35,7,.067,1.27,.065,0x262934);
+        }
+        beam(0,9.87,7,86,.081,.09,0x282b33);
+      }
+      for(const mesh of [trim,...pieces.values()]){
+        mesh.visible=mesh.count>0;
+        if(mesh.visible)flush(mesh);
+      }
+    };
+    return group;
+  });
 }
 
-function generateEnvironment(renderer) {
+function generateEnvironment(renderer,sky) {
   const studio = new T.Scene();
-  studio.background = new T.Color(0x212a44);
+  studio.background = new T.Color(0x141f2c);
   function strip(x,y,z,w,h,d,color,intensity) {
     const mat = makeBasic(color);
     mat.color.multiplyScalar(intensity);
     const m = new T.Mesh(unit,mat);
     m.scale.set(w,h,d);m.position.set(x,y,z);studio.add(m);
   }
-  strip(-5,3,0,.09,.75,15,0x82b9ff,2.4);
-  strip(6,4,0,.09,1.8,15,0xffc899,1.15);
-  strip(-1,6,-3,1.9,.12,7,0xd9e5ff,1.35);
-  strip(0,2,8,8,.33,.09,0x7777ee,1.2);
+  // Dark tarmac, sky dome, a lit horizon and broken office reflections.
+  strip(0,-3,0,48,.1,48,0x11161b,.55);
+  if(sky){
+    // Reuse the exact horizon seen through the glass. PMREM filters linear
+    // radiance for each roughness, so convert the display sky only here.
+    const dome=sky.clone();
+    dome.material=sky.material.clone();
+    dome.material.uniforms.panorama.value=sky.material.uniforms.panorama.value;
+    dome.material.fragmentShader=dome.material.fragmentShader.replace(
+      'gl_FragColor=vec4(color,1.);',
+      'gl_FragColor=vec4(1.65*pow(max(color,vec3(0.)),vec3(2.2)),1.);');
+    studio.add(dome);
+  }else strip(0,9,0,44,.1,44,0x6486ac,.78);
+  for(const side of [-1,1]){
+    strip(side*13,2,0,.05,3,44,0x71899b,.43);
+    strip(side*12,-.9,0,.06,.22,44,0x65707c,.68);
+    for(let j=0;j<19;j++){
+      const k=mixSeed(j*74+side*17);
+      strip(side*9,1+k*1.8,j*1.7-15,.04,.23+k*.56,.34+k,k>.48?0xffdaad:0xa6c9ef,.45+k*1.61);
+    }
+    strip(side*7,5,-2,.1,.31,7.5,0xffe3be,3.3);
+    strip(side*4,4,8,1.18,.27,.22,0xfff1d6,4.4);
+  }
+  strip(0,1.9,-12,23,.78,.1,0xc3c8c9,.54);
+  strip(0,1.1,12,25,.6,.09,0x88a2bf,.56);
   const generator = new T.PMREMGenerator(renderer);
   const target = generator.fromScene(studio,.032,.1,35);
   generator.dispose();
@@ -521,8 +426,53 @@ async function loadBody(loader, type) {
   return [...byMaterial].map(([material,geometries])=>{
     const geometry=mergeGeometries(geometries);
     geometries.forEach(g=>g.dispose());
-    material.envMapIntensity = .63;
-    if(material.name==='Paint') material.color.set(white);
+    material.envMapIntensity=material.name==='Glass'?1.14:.76;
+    if(material.name==='Alloy' && !type.endsWith('-low')){
+      const pos=geometry.attributes.position;
+      const center=new Float32Array(pos.count*2);
+      for(let i=0;i<pos.count;i++){
+        const hub=rimCenter(type,pos.getX(i),pos.getY(i),pos.getZ(i));
+        if(hub)center.set(hub,2*i);
+      }
+      geometry.setAttribute('axle',new T.BufferAttribute(center,2));
+      geometry.setAttribute('travelMeters',new T.InstancedBufferAttribute(new Float32Array(MAX_TRAFFIC_COUNT),1));
+      material.onBeforeCompile=rollingAlloy;
+    }
+    if(material.name==='Glass') {
+      material.roughness=.115;
+      material.metalness=.17;
+      const pos=geometry.attributes.position;
+      const shades=new Float32Array(3*pos.count);
+      for(let i=0;i<pos.count;i++){
+        const v=.4+T.MathUtils.smoothstep(pos.getY(i),.72,1.54);
+        shades.set([.78*v,v,1.1*v],i*3);
+      }
+      geometry.setAttribute('color',new T.BufferAttribute(shades,3));
+      material.vertexColors=true;
+    }
+    if(material.name==='Paint') {
+      material.color.set(white);
+      if(!type.endsWith('-low')) {
+        const base=material;
+        material=new T.MeshPhysicalMaterial({
+          name:'Paint',color:white,metalness:.47,roughness:.246,
+          clearcoat:1,clearcoatRoughness:.092,envMapIntensity:1.12,side:base.side,
+        });
+        base.dispose();
+      }
+    }
+    // Bake ground occlusion on lower bodywork once per model, before instancing.
+    if(['Paint','Alloy','Rubber','Trim'].includes(material.name)){
+      const pos=geometry.attributes.position;
+      const shades=new Float32Array(3*pos.count);
+      for(let i=0;i<pos.count;i++){
+        const height=pos.getY(i);
+        const visibility=.28+.72*T.MathUtils.smoothstep(height,.075,.68);
+        shades.fill(visibility,i*3,i*3+3);
+      }
+      geometry.setAttribute('color',new T.BufferAttribute(shades,3));
+      material.vertexColors=true;
+    }
     return {material,geometry};
   });
 }
@@ -536,40 +486,44 @@ export class World {
     this.renderer.toneMappingExposure=1.11;
     this.mirrors=new SceneMirrors(this.renderer,mirrorFrames);
     this.scene=new T.Scene();
-    this.scene.fog=new T.FogExp2(0x383b53,.00335);
+    this.scene.fog=new T.FogExp2(0x3e4c59,.0031);
     this.camera=new T.PerspectiveCamera(cockpitFov(0,0),1,.09,850);
-    this.camera.layers.enable(COCKPIT_LAYER);
+    this.exteriorProjection=new T.Matrix4();
     this.camera.layers.enable(NAMETAG_LAYER);
     this.glassViewport=new T.Vector2();
     this.camera.rotation.order='YXZ';
     this.scene.add(this.camera);
     this.nametags=new Nametags(this.scene);
-    this.sky=backdrop();
+    this.skyReady=new Promise(resolve=>{
+      const skyMap=new T.TextureLoader().load(globalThis.NIGHTSHIFT_CABIN?.sky ??
+        new URL('./assets/foothills.png',document.baseURI).href,()=>resolve(true),undefined,()=>resolve(false));
+      this.sky=backdrop(skyMap);
+    });
     this.scene.add(this.sky);
-    const ambient=new T.HemisphereLight(0xb8cdff,0x58434b,1.51);
-    const rim=new T.DirectionalLight(0xb8d0ff,1.53);
+    const ambient=new T.HemisphereLight(0xaac5ea,0x574f46,.96);
+    const rim=new T.DirectionalLight(0xc3d8f0,.82);
     rim.position.set(-4,6,7);
-    const warm=new T.DirectionalLight(0xffc49c,.79);
+    const warm=new T.DirectionalLight(0xffce9e,.56);
     warm.position.set(5,4,-3);
+    // The roof shields the interior from these exterior key lights.
     this.scene.add(ambient,rim,warm);
-    this.streetLights=[-1,1].flatMap(side=>[0,48].map(offset=>{
-      const light=new T.PointLight(side===1?0x9fc9ff:0xbdedff,85,27,2);
+    this.streetLights=[-1,1].flatMap(side=>[0,48,96].map(offset=>{
+      const light=new T.PointLight(side===1?0xffe3bd:0xffedd5,84,34,2);
       this.scene.add(light);
       return {side,offset,light};
     }));
-    this.headlights=new T.SpotLight(0xcddeff,2700,82,Math.PI*.165,.62,2);
+    this.headlights=new T.SpotLight(0xd9e6fa,470,76,Math.PI*.134,.89,2);
+    this.exteriorLights={ambient,rim,warm};
     this.scene.add(this.headlights,this.headlights.target);
-    this.environment=generateEnvironment(this.renderer);
-    this.scene.environment=this.environment.texture;
     this.glowTexture=makeGlow();
     const lampCount=36;
     this.lampPosts=batch(unit,makeBasic(0x4b5261),lampCount*2);
-    this.lampBulbs=batch(unit,makeBasic(0xc3edff),lampCount);
-    this.lampHalos=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,color:0xa0d7ff,
-      transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.8}),lampCount);
+    this.lampBulbs=batch(unit,makeBasic(0xfff4de),lampCount);
+    this.lampHalos=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,color:0xffdfb5,
+      transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.59}),lampCount);
     // High only: a soft cone of light falling through the rain under each lamp.
-    this.lampBeams=batch(plane,new T.MeshBasicMaterial({map:makeBeam(),color:0x9fd2ff,
-      transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.34,side:T.DoubleSide,fog:false}),lampCount);
+    this.lampBeams=batch(plane,new T.MeshBasicMaterial({map:makeBeam(),color:0xffdfb5,
+      transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.051,side:T.DoubleSide,fog:false}),lampCount);
     this.scene.add(this.lampPosts,this.lampBulbs,this.lampHalos,this.lampBeams);
     this.road=wetHighway();
     this.scene.add(this.road);
@@ -582,13 +536,13 @@ export class World {
     this.selectRoadside(false);
 
     const max=MAX_TRAFFIC_COUNT+1;
-    this.shadows=batch(plane,new T.MeshBasicMaterial({color:0x02040a,map:this.glowTexture,
+    this.shadows=batch(plane,new T.MeshBasicMaterial({color:0x02040a,map:new T.CanvasTexture(underbodyShadow()),
       depthWrite:false,transparent:true,opacity:.92}),max);
     this.lightFlares=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,
       depthWrite:false,transparent:true,blending:T.AdditiveBlending,opacity:.66}),max*3);
-    this.reflections=batch(plane,new T.MeshBasicMaterial({map:this.glowTexture,
+    this.reflections=batch(plane,new T.MeshBasicMaterial({map:new T.CanvasTexture(reflectedLight()),
       depthWrite:false,transparent:true,blending:T.AdditiveBlending,opacity:.48}),max*2);
-    this.indicators=batch(unit, makeBasic(0xffffff),MAX_TRAFFIC_COUNT*3);
+    this.indicators=batch(unit, makeBasic(0xffffff),MAX_TRAFFIC_COUNT*5);
     this.scene.add(this.shadows,this.lightFlares,this.reflections,this.indicators);
     this.exteriorTransform=new T.Matrix4();
     this.target=new T.Vector3();
@@ -613,6 +567,9 @@ export class World {
       loadCockpit(loader,accent),
       loadCockpit(loader,accent,true),
     ]);
+    const hasSky=await this.skyReady;
+    this.environment=generateEnvironment(this.renderer,hasSky?this.sky:null);
+    this.scene.environment=this.environment.texture;
     this.clearGlass=[.035,.075].map(opacity=>new T.MeshBasicMaterial({
       color:0x426583,opacity,transparent:true,depthWrite:false,side:T.DoubleSide,
     }));
@@ -628,7 +585,9 @@ export class World {
     }));
     this.fleetSets={full:fleet(bodies),simple:fleet(simpleBodies)};
     this.playerExterior=bodies[0].map(part=>{
-      const mesh=batch(part.geometry,part.material,1);
+      // The mirror body has its own instance data, independent of traffic.
+      const geometry=part.geometry.attributes.axle?part.geometry.clone():part.geometry;
+      const mesh=batch(geometry,part.material,1);
       mesh.layers.set(PLAYER_EXTERIOR_LAYER);
       this.scene.add(mesh);
       return mesh;
@@ -641,7 +600,7 @@ export class World {
     if(!this.cockpits) return;
     const detail=this.simpleModels ? 'simple' : 'full';
     for(const [key,set] of Object.entries(this.fleetSets)) {
-      for(const mesh of set.flat()) mesh.visible=key===detail;
+      for(const mesh of set.flat()) mesh.visible=key==='simple'||key===detail;
     }
     this.fleets=this.fleetSets[detail];
     const cabin=this.cockpits[detail];
@@ -697,11 +656,11 @@ export class World {
     this.road.visible=!on;
     this.freeway.setVisible(!on);
     for(const mesh of [this.lampPosts,this.lampBulbs,this.lampHalos,this.lampBeams]) mesh.count=0;
-    for(const {light} of this.streetLights) light.intensity=on?0:85;
+    for(const {light} of this.streetLights) light.intensity=on?0:84;
     for(const group of this.roadside) group.visible=!on;
     this.sky.rotation.y=0;
     this.sky.material.uniforms.mountains.value=on?1:0;
-    this.scene.fog.density=on?.0024:.00335;
+    this.scene.fog.density=on?.0024:.0031;
     this.tunnels.setVisible(!on);
   }
 
@@ -709,8 +668,7 @@ export class World {
     if(this.cashRoadside===cashRun) return;
     if(this.roadside) this.scene.remove(...this.roadside);
     if(!this.roadsideSets.has(cashRun)) {
-      const templates=roadside(this.glowTexture,cashRun);
-      this.roadsideSets.set(cashRun,Array.from({length:7},(_,i)=>templates[i%4].clone()));
+      this.roadsideSets.set(cashRun,roadside(cashRun));
     }
     this.roadside=this.roadsideSets.get(cashRun);
     this.cashRoadside=cashRun;
@@ -765,7 +723,7 @@ export class World {
     this.cockpit.setReflectionSource(this.glassFrame,width,height);
   }
 
-  renderCabin(sharp) {
+  renderCabin(sharp,scale) {
     const renderer=this.renderer,camera=this.camera;
     if(this.sharpGlass!==sharp) {
       this.sharpGlass=sharp;
@@ -773,20 +731,36 @@ export class World {
         pane.material=sharp ? this.clearGlass[i===0?0:1] : this.cockpit.glazing[i];
       });
     }
-    if(sharp) {
-      camera.layers.enable(GLASS_LAYER);
+    // The world cannot occlude the physical interior. Keep the cabin's
+    // own depth for the gauges, wheel and the final glass pass.
+    renderer.render(this.scene,camera);
+    const layers=camera.layers.mask, clear=renderer.autoClear;
+    const outside=this.scene?.environmentIntensity;
+    this.exteriorProjection.copy(camera.projectionMatrix);
+    try {
+      renderer.autoClear=false;
+      renderer.clearDepth();
+      // The windshield and roof limit how much of the outdoor probe
+      // reaches the leather. Restore the exterior level for the mirrors.
+      if(outside!==undefined) this.scene.environmentIntensity=outside*.29;
+      camera.layers.set(COCKPIT_LAYER);
+      camera.projectionMatrix.elements[0]=2*scale/camera.aspect;
+      camera.projectionMatrix.elements[5]=2*scale;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      if(sharp) camera.layers.enable(GLASS_LAYER);
       renderer.render(this.scene,camera);
-      camera.layers.disable(GLASS_LAYER);
-      return;
+      if(!sharp) {
+        renderer.copyFramebufferToTexture(this.glassFrame);
+        camera.layers.set(GLASS_LAYER);
+        renderer.render(this.scene,camera);
+      }
+    } finally {
+      if(outside!==undefined) this.scene.environmentIntensity=outside;
+      renderer.autoClear=clear;
+      camera.layers.mask=layers;
+      camera.projectionMatrix.copy(this.exteriorProjection);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     }
-    renderer.render(this.scene,camera);
-    renderer.copyFramebufferToTexture(this.glassFrame);
-    const previousLayers=camera.layers.mask;
-    camera.layers.set(GLASS_LAYER);
-    renderer.autoClear=false;
-    renderer.render(this.scene,camera);
-    renderer.autoClear=true;
-    camera.layers.mask=previousLayers;
   }
 
   onImpact(strength=1) { this.kick=Math.max(this.kick,.4*strength); }
@@ -794,14 +768,16 @@ export class World {
   setVehicles(drive,demo,frame) {
     this.vehicleBatches.forEach(mesh=>{mesh.count=0;});
     [this.shadows,this.lightFlares,this.reflections,this.indicators].forEach(mesh=>{mesh.count=0;});
-    this.addVehicle(drive.x,0,0,0,0xa8b6bf,true,0,false,-drive.heading);
+    this.addVehicle(drive.x,0,0,0,0xa8b6bf,true,0,false,-drive.heading,false,drive.distance);
     const tags=[];
     for(const car of drive.traffic) {
       const limit=this.ultra?380:460;
       if(car.s>limit || ((this.ultra || drive.runMode==='online') && car.s< -140)) continue;
       const demoOffset=demo ? -22:0;
       const point=frame.point(car.x,car.s+demoOffset);
-      this.addVehicle(point.x,point.z,car.vx,trafficModel(car),car.color ? Number('0x'+car.color.slice(1)) : carColors[car.i%carColors.length],false,trafficBlinker(car),car.braking,point.yaw,car.isFriend);
+      const kind=trafficModel(car);
+      const paint=kind===SPORT_INDEX ? 0xf46013 : car.color ? Number('0x'+car.color.slice(1)) : carColors[car.i%carColors.length];
+      this.addVehicle(point.x,point.z,car.vx,kind,paint,false,trafficBlinker(car),car.braking,point.yaw,car.isFriend,drive.distance+car.s);
       if(car.isFriend && !demo) tags.push({id:car.id,name:car.name,color:car.color,s:car.s,distance:car.distance,x:point.x,y:2.15,z:point.z});
     }
     this.nametags.update(tags);
@@ -814,18 +790,19 @@ export class World {
       boxAt(this.lightFlares,this.lightFlares.count,x,y,z,w,h,1,color);
   }
 
-  floorGlow(batchMesh,x,z,w,l,color,y) {
+  floorGlow(batchMesh,x,z,w,l,color,y,yaw=0) {
     const i=batchMesh.count;
     if(i>=batchMesh.instanceMatrix.count) return;
-    calc.position.set(x,y,z);calc.rotation.set(-Math.PI/2,0,0);calc.scale.set(w,l,1);
+    calc.position.set(x,y,z);calc.rotation.set(-Math.PI/2,0,yaw);calc.scale.set(w,l,1);
     calc.updateMatrix();
     batchMesh.setMatrixAt(i,calc.matrix);
     if(color!==undefined) batchMesh.setColorAt(i,scratchColor.set(color));
     batchMesh.count++;
   }
 
-  addVehicle(x,z,vx,kind,color,player,blinker=0,braking=false,roadYaw=0,friend=false) {
-    const fleet=player ? this.playerExterior : this.fleets[kind];
+  addVehicle(x,z,vx,kind,color,player,blinker=0,braking=false,roadYaw=0,friend=false,meters=0) {
+    const fleet=player ? this.playerExterior :
+      Math.abs(z)>(kind===SPORT_INDEX?88:55) ? this.fleetSets.simple[kind] : this.fleets[kind];
     const index=fleet[0].count;
     const steer=clamp(vx*.018,-.24,.24)-roadYaw;
     const scale=player || friend ? PLAYER_CAR_SCALE : 1;
@@ -836,38 +813,57 @@ export class World {
     if(player) this.exteriorTransform.copy(calc.matrix);
     for(const mesh of fleet) {
       mesh.setMatrixAt(index,calc.matrix);
+      const travel=mesh.geometry.attributes.travelMeters;
+      if(travel){
+        travel.setX(index,meters/scale);
+        travel.needsUpdate=true;
+      }
       if(mesh.material.name==='Paint') mesh.setColorAt(index,scratchColor.set(color));
       mesh.count++;
     }
     const {deck,length,lamps}=TRAFFIC_MODELS[kind];
     const rear=length*scale;
-    if(!this.ultra) this.floorGlow(this.shadows,x,z,3.6*scale,6.5*scale,undefined,.023);
+    if(!player) this.floorGlow(this.shadows,x,z,3.22*TRAFFIC_MODELS[kind].width*scale,3.05*length*scale,undefined,.023,-steer);
     if(z> -155 && z<this.camera.position.z+3) {
       const tall=lamps==='upright';
-      const y=(deck-(tall?.20:.115))*scale;
+      const y=(deck-(tall?.20:lamps==='quad'?.102:.115))*scale;
       const lightScale=braking ? 1.4 : 1;
       for(const side of [-1,1]) {
-        const lx=x+side*(tall?.76:.57)*scale+steer*rear;
-        if(this.ultra) {
-          if(braking) {
-            const dx=side*(tall?.76:.57)*scale;
-            const lx=x+dx*Math.cos(steer)-rear*Math.sin(steer);
-            const lz=z+dx*Math.sin(steer)+rear*Math.cos(steer);
-            boxAt(this.indicators,this.indicators.count,lx,y,lz+.06,.20*scale,.10*scale,.05,0xff5368,-steer);
+        const dx=side*(tall?.77:.63)*TRAFFIC_MODELS[kind].width*scale;
+        const back=rear+.089*scale;
+        const lx=x+dx*Math.cos(steer)-back*Math.sin(steer);
+        const lz=z+dx*Math.sin(steer)+back*Math.cos(steer);
+        if(braking && lamps==='quad') {
+          for(const offset of [.47,.695]){
+            const xLamp=side*offset;
+            boxAt(this.indicators,this.indicators.count,
+              x+xLamp*Math.cos(steer)-2.33*Math.sin(steer),offset<.5?.707:.726,
+              z+xLamp*Math.sin(steer)+2.33*Math.cos(steer),
+              .151,.043,.019,0xff3545,-steer);
           }
-        } else {
-          this.flare(lx,y,z+rear+.09*scale,(tall?.62:.86)*scale*lightScale,
-            (tall?.80:.55)*scale*lightScale,braking?0xff6272:0xff2949);
-          this.floorGlow(this.reflections,lx,z+rear+2.15*scale,1.1*scale*lightScale,7.5*scale,braking?0xff5860:0xff3657,.027);
+        }else if(braking) boxAt(this.indicators,this.indicators.count,lx,y,lz,
+          (tall?.082:.242)*scale,(tall?.155:.043)*scale,.026,0xff3344,-steer);
+        if(!this.ultra) {
+          this.flare(lx,y,lz+.04,(tall?.54:.70)*scale*lightScale,
+            (tall?.66:.43)*scale*lightScale,braking?0xff4653:0xff162b);
+          if(!player) {
+            // Intersect the eye-to-virtual-light ray with the road.
+            const eye=this.camera.position;
+            const ratio=DRIVER_HEIGHT/(DRIVER_HEIGHT+y);
+            const dx=lx-eye.x,dz=lz-eye.z;
+            const length=clamp(Math.hypot(dx,dz)*.43,2.1,18);
+            this.floorGlow(this.reflections,eye.x+dx*ratio,eye.z+dz*ratio,
+              1.23*scale*lightScale,length,braking?0xff5a41:0xff3225,.027,Math.atan2(dx,dz));
+          }
         }
       }
       if(blinker) {
-        const corner=blinker*.78;
+        const corner=blinker*.78*TRAFFIC_MODELS[kind].width*scale;
         const back=rear+.10;
         const lx=x+corner*Math.cos(steer)-back*Math.sin(steer);
         const lz=z+corner*Math.sin(steer)+back*Math.cos(steer);
-        boxAt(this.indicators,this.indicators.count,lx,deck-.095,lz,.30,.10,.09,0xffb62f);
-        if(!this.ultra) this.flare(lx,deck-.095,lz+.05,.95,.51,0xffa626);
+        boxAt(this.indicators,this.indicators.count,lx,(deck-.095)*scale,lz,.20*scale,.062*scale,.045,0xffb62f,-steer);
+        if(!this.ultra) this.flare(lx,(deck-.095)*scale,lz+.05,.95,.51,0xffa626);
       }
     }
   }
@@ -884,28 +880,33 @@ export class World {
     const position=this.camera.position;
     const snap=options.snap?1e4:5.6;
     position.x=ease(position.x,cameraX,options.snap?1e4:8,dt);
-    position.y=ease(position.y,1.235,snap,dt);
+    position.y=ease(position.y,DRIVER_HEIGHT,snap,dt);
     position.z=ease(position.z,.30*Math.cos(heading)+DRIVER_SEAT_X*Math.sin(heading),snap,dt);
     this.kick=Math.max(0,this.kick-dt*1.25);
     const bumpX=Math.sin(clock*59)*this.kick*.19*options.motionScale;
     const bumpY=Math.cos(clock*47)*this.kick*.23*options.motionScale;
     this.target.set(position.x+22*Math.sin(options.viewHeading)+bumpX,
-      .36+bumpY+options.driveMotion*.16,position.z-22*Math.cos(options.viewHeading));
+      position.y-22*DOWN_SLOPE+bumpY+options.driveMotion*.16,position.z-22*Math.cos(options.viewHeading));
     this.camera.lookAt(this.target);
     this.camera.rotateZ(-this.cameraSteer*.001 + this.kick*Math.sin(clock*52)*.027*options.motionScale);
     this.camera.fov=ease(this.camera.fov,targetFov,snap,dt);
     this.camera.updateProjectionMatrix();
+    const {origin,scale}=driverFraming(this.camera.fov,this.camera.aspect,options.lookDown);
+    this.camera.projectionMatrix.elements[9]=2*origin-1;
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     this.cockpit.wheel.rotation.z=options.wheelAngle;
     const lampPhase=drive.distance%48;
-    const lampDistance=Math.min(lampPhase,48-lampPhase);
     const onMountain=drive.runMode==='mountain' && !demo;
     const inTunnel=!onMountain && !demo && tunnelAt(drive.distance,-4);
-    const tunnelPhase=drive.distance%TUNNEL_LIGHT_SPACING-TUNNEL_LIGHT_SPACING/2;
-    const cabinIllumination=onMountain ? 0 : inTunnel ? .45+.4*Math.exp(-tunnelPhase*tunnelPhase/6) : Math.exp(-lampDistance*lampDistance/165);
-    this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinIllumination);
+    const portal=!onMountain && !demo && tunnelAt(drive.distance,12);
+    const tunnelWeight=portal?T.MathUtils.smoothstep(Math.min(drive.distance-portal.start,portal.end-drive.distance),-12,12):0;
+    this.cockpit.draw(drive,demo ? 850 : options.rpm,cabinExposure(drive.distance,drive.x,tunnelWeight,onMountain));
+    this.exteriorLights.ambient.intensity=.70-tunnelWeight*.32;
+    this.exteriorLights.rim.intensity=.53*(1-tunnelWeight);
+    this.exteriorLights.warm.intensity=.25*(1-tunnelWeight);
+    this.scene.environmentIntensity=1-tunnelWeight*.53;
     this.sky.position.copy(position);
     this.sky.material.uniforms.skyTime.value=clock;
-    this.sky.material.uniforms.detail.value=this.ultra || options.graphics==='performance'?0:this.high?2:1;
     this.road.material.uniforms.rainTime.value=clock;
 
     const travel=drive.distance;
@@ -926,7 +927,11 @@ export class World {
       this.drawStreetLights(frame,travel,ramps);
       if(!this.ultra) {
         for(const {side,offset,light} of this.streetLights) {
-          const lamp=frame.point(side*9.25,offset-lampPhase);
+          const ahead=offset-lampPhase;
+          const lamp=frame.point(side*9.25,ahead);
+          // Fade lamp influence at the ends of the recycled light grid.
+          const weight=T.MathUtils.smoothstep(ahead,-48,-20)*(1-T.MathUtils.smoothstep(ahead,67,96));
+          light.intensity=weight*(tunnelAt(travel+ahead,8)?0:84);
           light.position.set(lamp.x,6.28,lamp.z);
         }
         const headlightTarget=frame.point(drive.x+Math.tan(heading)*17,24);
@@ -942,12 +947,15 @@ export class World {
       this.cashScenery.update(frame,travel,ramps);
       const loop=travel%CHUNK;
       const index=Math.floor(travel/CHUNK);
+      this.road.material.uniforms.bridge.value=1e5;
       for(let i=0;i<this.roadside.length;i++) {
         const offset=((i-index)%this.roadside.length+this.roadside.length)%this.roadside.length;
         const group=this.roadside[i];
         group.visible=!this.ultra || offset<=4;
         if(!group.visible) continue;
-        group.getObjectByName('neon halo').visible=!this.ultra;
+        group.populate(index+offset-1);
+        if(group.bridge && (offset-.5)*CHUNK-loop>-15)
+          this.road.material.uniforms.bridge.value=(offset-.5)*CHUNK-loop;
         const center=frame.point(0,(offset-1)*CHUNK-loop+CHUNK/2);
         this.roadside[i].position.set(center.x+Math.sin(center.yaw)*CHUNK/2,0,center.z+Math.cos(center.yaw)*CHUNK/2);
         this.roadside[i].rotation.y=center.yaw;
@@ -971,10 +979,10 @@ export class World {
       attr.needsUpdate=true;
     }
     const sharp=this.ultra || drive.runMode==='online' || options.graphics==='performance';
-    this.lightFlares.material.opacity=sharp?.36:.66;
-    this.reflections.material.opacity=sharp?.23:.48;
+    this.lightFlares.material.opacity=sharp?.31:.5;
+    this.reflections.material.opacity=(sharp?.24:.42)*(1-.75*tunnelWeight);
     this.setVehicles(drive,demo,frame);
-    this.renderCabin(sharp);
+    this.renderCabin(sharp,scale);
     if(options.showMirrors && (options.mode==='playing' || options.mode==='paused')) {
       const mirrorRate=30;
       this.mirrors.draw(this.scene,this.exteriorTransform,clock,options.snap,mirrorRate);

@@ -107,7 +107,7 @@ export class CruiseRoom {
     const traffic=this.traffic.traffic.map(car=>[
       car.i,car.generation,wireNumber(car.x),wireNumber(this.anchor+car.s),wireNumber(car.vx),
       wireNumber(car.speed),car.kind,trafficBlinker(car),car.braking,wireNumber(car.acceleration),
-      car.lane,car.nextLane,wireNumber(car.mergeTime),
+      car.lane,car.nextLane,wireNumber(car.mergeTime),wireNumber(car.driftTime),
     ]);
     const limit=this.anchor+MAX_GAP;
     return {type:'snapshot',players,traffic,distanceLimit:limit<ROUTE_LENGTH ? limit : null};

@@ -50,8 +50,8 @@ const FAST_CRUISE_MAX = mphToMetersPerSecond(130);
 const FAST_TRAFFIC_SHARE = .065;
 const DENSE_CRUISE_MIN = mphToMetersPerSecond(40);
 const DENSE_CRUISE_MAX = mphToMetersPerSecond(62);
-const STAGGER_START = 10;
-const STAGGER_END = 14;
+const STAGGER_START = 14;
+const STAGGER_END = 17;
 const STAGGER_SPEED = mphToMetersPerSecond(15);
 const FALL_BACK_SPEED = mphToMetersPerSecond(5);
 const TRAFFIC_BRAKE = 3.2;
@@ -59,6 +59,29 @@ const TRAFFIC_ACCEL = 2.4;
 export function trafficMergeProgress(time) {
   const t=clamp((time-SIGNAL_LEAD)/MERGE_DURATION,0,1);
   return t ** 3 * (10 + t * (6 * t - 15));
+}
+
+// A driver's preferred line and the time between corrections stay individual.
+// Smooth, irregular targets keep the body inside the lane even on wide SUVs.
+// The clock also travels with room snapshots, so clients can predict the same arc.
+function variation(seed) {
+  seed = Math.imul(seed ^ (seed >>> 16), 0x7feb352d);
+  seed = Math.imul(seed ^ (seed >>> 15), 0x846ca68b);
+  return ((seed ^ (seed >>> 16)) >>> 0) / 4294967296;
+}
+
+export function laneDrift(car, seconds=0) {
+  if(car.driftTime===undefined) return 0; // Older room servers hold lane center.
+  const key=Math.imul(car.i+1,7919)+Math.imul(car.generation,104729);
+  const bias=(variation(key)-.5)*.27;
+  const reach=.16+.12*variation(key+1);
+  const phase=(car.driftTime+seconds)/(2.25+1.65*variation(key+2));
+  const n=Math.floor(phase), t=phase-n;
+  const a=variation(key+31*n+3), b=variation(key+31*(n+1)+3);
+  const blend=t*t*t*(10+t*(6*t-15));
+  // Most corrections cross the preferred line, with some shorter holds.
+  const offset=(n%2===0?1:-1)*((a-.15)*(1-blend)-(b-.15)*blend);
+  return bias+reach*offset+.034*Math.sin(phase*5.3+key%17);
 }
 
 const adjacent = (a,b) => Math.abs(a.x-b.x)>2.5 && Math.abs(a.x-b.x)<5.4;
@@ -126,7 +149,20 @@ export class Drive {
     }
     const opening = [1, 3, 0, 4, 2];
     const count = trafficCount(this.trafficDensity);
-    for(let i=0;i<count;i++) this.addTraffic(40+i*489.6/Math.max(1,count-1),opening[i]);
+    const spacing=489.6/Math.max(1,count-1);
+    const jitter=Math.min(8,spacing*.36);
+    for(let i=0;i<count;i++) this.addTraffic(40+i*spacing+this.between(-jitter,jitter),opening[i]);
+    // The opening grid is populated rear to front. Match faster cars to
+    // their available braking distance once their leaders exist.
+    const leaders=[];
+    for(let i=count-1;i>=0;i--) {
+      const car=this.traffic[i], lead=leaders[car.lane];
+      if(lead) {
+        const limit=lead.speed+Math.sqrt(2*TRAFFIC_BRAKE*Math.max(0,lead.s-car.s-10));
+        if(car.speed>limit) car.speed=Math.min(limit,trafficSpeedRange(false,this.congestion)[1]);
+      }
+      leaders[car.lane]=car;
+    }
   }
 
   between(a, b) { return a + this.random() * (b - a); }
@@ -142,7 +178,7 @@ export class Drive {
     }
     for(const car of this.traffic) car.base = this.cruiseSpeed(car.pace);
     const extra = count-this.traffic.length;
-    for(let i=0;i<extra;i++) this.addTraffic(85+(i+.5)*455/extra);
+    for(let i=0;i<extra;i++) this.addTraffic(85+(i+this.between(.15,.85))*455/extra);
   }
 
   addTraffic(distance, preferred) {
@@ -160,22 +196,48 @@ export class Drive {
     return low+(high-low)*percentile;
   }
 
+  // Rank lanes by both headway and the nearest car one lane over. A recycled
+  // vehicle can also choose a different longitudinal slot offscreen.
+  trafficSlot(car, start, end=start) {
+    let best=-Infinity, lane, distance;
+    const samples=start===end ? 1 : 8;
+    for(let k=0;k<samples;k++) {
+      const s=start+(end-start)*(k+this.random())/samples;
+      const gaps=[Infinity,Infinity,Infinity,Infinity,Infinity];
+      for(const other of this.traffic) {
+        if(other===car) continue;
+        const gap=Math.abs(other.s-s);
+        gaps[other.lane]=Math.min(gaps[other.lane],gap);
+        gaps[other.nextLane]=Math.min(gaps[other.nextLane],gap);
+      }
+      for(let i=0;i<5;i++) {
+        const side=Math.min(gaps[i-1]??Infinity,gaps[i+1]??Infinity);
+        const score=Math.min(0,gaps[i]-26)+Math.min(0,gaps[i]-14)*4+Math.min(gaps[i],45)*.09
+          +Math.min(0,side-10)*1.4+this.random()*4;
+        if(score>best) { best=score; lane=i; distance=s; }
+      }
+    }
+    return {lane,distance};
+  }
+
   placeTraffic(car, distance, preferred) {
-    const lanes = Array.from({length: 5}, (_, lane) => ({
-      lane,
-      gap: Math.min(1000, ...this.traffic
-        .filter(other => other !== car && (other.lane === lane || other.nextLane === lane))
-        .map(other => Math.abs(other.s - distance))),
-    }));
-    const safe = lanes.filter(lane => lane.gap > 26);
-    const fallback = safe[Math.floor(this.random() * safe.length)] || lanes.sort((a,b) => b.gap - a.gap)[0];
-    const lane = preferred ?? fallback.lane;
+    const lane=preferred??this.trafficSlot(car,distance).lane;
     const kind = car.i % 9 === 0 ? 2 : car.i % 4 === 0 ? 0 : 1;
     const pace = this.random();
     const base = this.cruiseSpeed(pace);
     Object.assign(car, {generation: (car.generation??0)+1,s: distance, x: laneX(lane), vx: 0, speed: base, acceleration: 0, base, pace, lane,
-      nextLane: lane, kind, check: this.between(3, 11), mergeTime: 0,
+      nextLane: lane, kind, driftTime:this.between(0,97), check: this.between(3, 11), mergeTime: 0,
       passed: false, hit: false, braking: false, closest: Infinity});
+    for(const other of this.traffic) {
+      if(other===car || (other.lane!==lane && other.nextLane!==lane)) continue;
+      const gap=other.s-distance;
+      const margin=Math.sqrt(2*TRAFFIC_BRAKE*Math.max(0,Math.abs(gap)-10));
+      if(gap>0) car.speed=Math.min(car.speed,other.speed+margin);
+      else if(car.generation>1 || this.trafficTime>0) car.speed=Math.max(car.speed,other.speed-margin);
+    }
+    car.drift=laneDrift(car);
+    car.x+=car.drift;
+    car.vx=(laneDrift(car,ONLINE_TICK)-car.drift)/ONLINE_TICK;
   }
 
   get cashRun() { return Boolean(this.cashRules); }
@@ -383,7 +445,9 @@ export class Drive {
     const fastRange = trafficSpeedRange(true,this.congestion);
     for (const car of this.traffic) {
       if (car.s < REAR_TRAFFIC_LIMIT || car.s > 740) {
-        this.placeTraffic(car, car.s < REAR_TRAFFIC_LIMIT ? this.between(442, 537) : this.between(-38, -28));
+        const slot=car.s<REAR_TRAFFIC_LIMIT ? this.trafficSlot(car,442,537) : this.trafficSlot(car,-100,-32);
+        this.placeTraffic(car,slot.distance,slot.lane);
+        this.staggeredPairs=this.staggeredPairs.filter(pair=>!pair.includes(car));
       }
     }
     const moves = this.staggerTraffic();
@@ -404,8 +468,15 @@ export class Drive {
           leadSpeed = other.speed;
         }
       }
-      const target = Math.min(cruising,Math.max(ordinaryRange[0],leadSpeed-1));
-      const speedChange = clamp(ease(car.speed,target,1.5,dt)-car.speed,-TRAFFIC_BRAKE*dt,TRAFFIC_ACCEL*dt);
+      // Following takes priority over passing. A fixed minimum cruise speed
+      // pushed queues through a slower car when a neighbor fell back.
+      const headway=8.4+4*(1-this.congestion)+car.pace*1.5;
+      const room=leadGap-headway;
+      const closing=Math.max(0,car.speed-leadSpeed);
+      const follow=leadSpeed+clamp(room*.62,-3,Math.sqrt(2*TRAFFIC_BRAKE*Math.max(0,room)));
+      const target=Math.max(0,Math.min(cruising,follow));
+      const braking=closing*closing>2*TRAFFIC_BRAKE*Math.max(0,leadGap-8) ? 7.5 : TRAFFIC_BRAKE;
+      const speedChange = clamp(ease(car.speed,target,1.5,dt)-car.speed,-braking*dt,TRAFFIC_ACCEL*dt);
       car.speed += speedChange;
       car.acceleration = speedChange/dt;
       car.braking = car.acceleration<(car.braking?-.7:-1.5);
@@ -419,6 +490,10 @@ export class Drive {
         }
       }
       const oldX = car.x;
+      car.driftTime+=dt;
+      const drift=laneDrift(car);
+      car.x+=drift-car.drift;
+      car.drift=drift;
       if (car.lane !== car.nextLane) {
         const wasSignaling = car.mergeTime < SIGNAL_LEAD;
         car.mergeTime += dt;
@@ -427,7 +502,7 @@ export class Drive {
             car.nextLane = car.lane;
           } else {
             const progress = trafficMergeProgress(car.mergeTime);
-            car.x = laneX(car.lane) + (car.nextLane - car.lane) * LANE * progress;
+            car.x = laneX(car.lane) + (car.nextLane - car.lane) * LANE * progress + drift;
             if (car.mergeTime >= SIGNAL_LEAD+MERGE_DURATION) car.lane = car.nextLane;
           }
         }

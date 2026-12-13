@@ -57,9 +57,38 @@ export class FreewayScenery {
     this.signs=new Map();
     this.barriers=[];
     for(const side of [-1,1]) {
-      for(const {top,color} of [{top:false,color:0x303848},{top:true,color:0x4f5a6b}]) {
+      for(const top of [false,true]) {
         const geometry=new T.PlaneGeometry(1,1,1,78);
-        const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color,side:T.DoubleSide}));
+        const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
+          side:T.DoubleSide,uniforms:{travel:{value:0},cap:{value:Number(top)}},
+          vertexShader:`
+            varying vec2 coord;
+            varying float dist;
+            void main(){
+              coord=uv;
+              vec4 v=modelViewMatrix*vec4(position,1.);
+              dist=abs(v.z);
+              gl_Position=projectionMatrix*v;
+            }
+          `,
+          fragmentShader:`
+            uniform float travel,cap;
+            varying vec2 coord;
+            varying float dist;
+            void main(){
+              float y=coord.x,z=coord.y*780.-120.+travel;
+              float d=abs(mod(z+24.,48.)-24.);
+              float pool=1./(1.+d*d*.017);
+              float joint=1.-smoothstep(.008,.035+fwidth(z)*.32,abs(mod(z,6.)-3.));
+              vec2 grit=floor(vec2(y*81.,z*106.));
+              float grain=fract(sin(dot(grit,vec2(41.,67.)))*3711.56);
+              vec3 color=vec3(.175,.191,.21)+vec3(.162,.132,.095)*pool;
+              color*=mix(.5+.51*sqrt(y),1.38,cap);
+              color+=(grain-.5)*.064*(1.-smoothstep(6.,30.,dist));
+              color*=1.-joint*.4;
+              gl_FragColor=vec4(mix(color,vec3(.19,.22,.259),smoothstep(40.,420.,dist)),1.);
+            }`
+        }));
         mesh.frustumCulled=false;
         scene.add(mesh);
         this.barriers.push({side,top,geometry,mesh});
@@ -82,8 +111,7 @@ export class FreewayScenery {
         }
       `,
     });
-    // Neon strips along the inside face of each barrier: deep blue and cyan on
-    // the left, red and magenta on the right, in LED sections.
+    // Reflective markers on the joints of the concrete barrier.
     this.strips=[-1,1].map(side=>{
       const geometry=new T.PlaneGeometry(1,1,1,78);
       const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
@@ -104,15 +132,12 @@ export class FreewayScenery {
           varying vec2 strip; varying float meters; varying float depth;
           void main(){
             float across=abs(strip.x-.5)*2.;
-            float core=1.-smoothstep(.12,.24,across);
-            float glow=exp(-across*across*5.)*.32;
-            float gap=smoothstep(.0,.25,abs(mod(meters,8.)-4.)-3.6);
-            float drift=.5+.5*sin(meters*.021);
-            vec3 a=side<0. ? vec3(.10,.26,1.) : vec3(1.,.09,.18);
-            vec3 b=side<0. ? vec3(.12,.85,1.) : vec3(1.,.22,.78);
-            vec3 color=mix(a,b,drift*.55);
-            float fade=exp(-depth*.0045);
-            gl_FragColor=vec4(color*(core*(1.-gap*.85)*1.15+glow)*fade,1.);
+            float gap=abs(mod(meters,12.)-6.);
+            float height=1.-smoothstep(.24,.47,across);
+            float marker=1.-smoothstep(.05,.12+depth*.001,gap);
+            vec3 color=side<0. ? vec3(1.,.65,.16) : vec3(.94,.96,1.);
+            float halo=exp(-gap*gap*12.-across*across*3.);
+            gl_FragColor=vec4(color*(height*marker+halo*.20)*exp(-depth*.006),1.);
           }
         `,
       }));
@@ -139,7 +164,8 @@ export class FreewayScenery {
   }
 
   update(frame,distance,ramps=[]) {
-    for(const {side,top,geometry} of this.barriers) {
+    for(const {side,top,geometry,mesh} of this.barriers) {
+      mesh.material.uniforms.travel.value=distance%4800;
       const {position,uv}=geometry.attributes;
       for(let i=0;i<position.count;i++) {
         const outer=uv.getX(i);

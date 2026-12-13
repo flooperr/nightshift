@@ -10,9 +10,7 @@
     "build": "node bundle.mjs dist/index.html"
   },
   "dependencies": {
+    "esbuild": "^0.25.12",
     "ws": "^8.23.1"
-  },
-  "devDependencies": {
-    "esbuild": "^0.25.12"
   }
 }

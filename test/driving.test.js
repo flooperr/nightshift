@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Drive, laneX, trafficBlinker, MAX_SPEED, UNLOCKED_SPEED } from '../driving.js';
+import { Drive, laneX, laneDrift, trafficBlinker, MAX_SPEED, UNLOCKED_SPEED } from '../driving.js';
 import { routeFrame, routeHeading } from '../route.js';
 import { engineRpm, GEAR_SPEED_LIMITS, REDLINE_RPM } from '../transmission.js';
 import { mphToMetersPerSecond, speedInMph } from '../units.js';
@@ -84,6 +84,10 @@ test('a quick countersteer tap reduces the angle before a held press reverses it
   }
 });
 
+// Isolate the lane change from the driver's ordinary steering corrections.
+function mergeX(car) { return car.x-laneDrift(car); }
+function mergeVX(car) { return car.vx-(laneDrift(car)-laneDrift(car,-1/120))*120; }
+
 test('traffic blinks before and throughout a gradual merge, then recycles normally',()=>{
   const game=scenario();
   const car=game.traffic[0];
@@ -92,21 +96,21 @@ test('traffic blinks before and throughout a gradual merge, then recycles normal
   advance(game,.15);
   assert.equal(car.nextLane,1);
   assert.equal(trafficBlinker(car),-1);
-  assert.equal(car.x,laneX(2));
+  assert.ok(Math.abs(mergeX(car)-laneX(2))<1e-9);
   advance(game,.3);
   assert.equal(trafficBlinker(car),0);
-  assert.equal(car.x,laneX(2));
+  assert.ok(Math.abs(mergeX(car)-laneX(2))<1e-9);
   advance(game,.75);
-  assert.ok(car.x<laneX(2));
-  assert.ok(Math.abs(car.vx)<.1);
+  assert.ok(mergeX(car)<laneX(2));
+  assert.ok(Math.abs(mergeVX(car))<.1);
   advance(game,.25);
   assert.equal(trafficBlinker(car),-1);
   advance(game,1.25);
-  assert.ok(Math.abs(car.vx)>1.9 && Math.abs(car.vx)<2.2);
+  assert.ok(Math.abs(mergeVX(car))>1.9 && Math.abs(mergeVX(car))<2.2);
   advance(game,1.58);
-  assert.ok(Math.abs(car.vx)<.1);
+  assert.ok(Math.abs(mergeVX(car))<.1);
   advance(game,.1);
-  assert.equal(car.x,laneX(1));
+  assert.ok(Math.abs(mergeX(car)-laneX(1))<1e-9);
   assert.equal(car.lane,1);
   assert.equal(trafficBlinker(car),0);
   car.s=-49;
@@ -127,7 +131,7 @@ test('traffic cancels a signaled merge if the destination lane closes during the
   game.placeTraffic(other,car.s+10,1);
   advance(game,1.1);
   assert.equal(car.nextLane,2);
-  assert.equal(car.x,laneX(2));
+  assert.ok(Math.abs(mergeX(car)-laneX(2))<1e-9);
   assert.equal(trafficBlinker(car),0);
 });
 
@@ -436,4 +440,67 @@ test('resetting the speed cap mid-run eases the car back down to 150 mph',()=>{
   for(let frame=0;frame<120*15;frame++) game.step(1/120,throttle);
   assert.equal(game.speed,MAX_SPEED);
   assert.equal(game.gear,8);
+});
+
+test('opening traffic has uneven spacing and avoids adjacent rows even on crowded runs',()=>{
+  let seed=914;
+  const game=new Drive(()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32));
+  for(const density of [50,75,95,100]) {
+    let level=0,total=0;
+    for(let run=0;run<12;run++) {
+      game.reset(density);
+      const gaps=new Set();
+      for(const [i,car] of game.traffic.entries()) {
+        if(i>0) gaps.add((car.s-game.traffic[i-1].s).toFixed(1));
+        const adjacent=game.traffic.some(other=>Math.abs(other.lane-car.lane)===1 && Math.abs(other.s-car.s)<4.8);
+        if(adjacent) level++;
+        total++;
+        assert.ok(game.traffic.every(other=>other===car || other.lane!==car.lane || Math.abs(other.s-car.s)>10));
+      }
+      assert.ok(gaps.size>15);
+    }
+    assert.ok(level/total<.16,'staggered at '+density+'%');
+  }
+});
+
+test('drivers correct in both directions at different times without touching lane lines or signaling',()=>{
+  const game=new Drive(()=>.4);
+  game.reset(0);
+  for(let i=0;i<5;i++) game.addTraffic(100+i*45,i);
+  game.speed=game.traffic[0].speed;
+  const paths=game.traffic.map(car=>{ car.check=999; return []; });
+  let opposed=false;
+  for(let frame=0;frame<60*18;frame++) {
+    const before=game.traffic.map(car=>car.vx);
+    game.updateTraffic(1/60,false);
+    for(const [i,car] of game.traffic.entries()) {
+      const offset=car.x-laneX(car.lane);
+      paths[i].push(offset);
+      assert.ok(Math.abs(offset)<.42);
+      assert.ok(Math.abs(car.vx)<.5 && Math.abs(car.vx-before[i])<.017);
+      assert.equal(trafficBlinker(car),0);
+      assert.equal(car.generation,1);
+    }
+    opposed ||= game.traffic[0].vx*game.traffic[1].vx<-.005;
+  }
+  assert.ok(opposed);
+  for(const path of paths) assert.ok(Math.max(...path)-Math.min(...path)>.12);
+});
+
+test('a trailing driver can ease below cruise speed when the lead car gives way',()=>{
+  const game=new Drive(()=>.4);
+  game.reset(0);
+  game.addTraffic(40,1);
+  game.addTraffic(54,1);
+  const [car,lead]=game.traffic;
+  car.speed=game.speed=32;
+  lead.speed=28;
+  lead.base=28;
+  let slowest=car.speed;
+  for(let i=0;i<180;i++){
+    game.updateTraffic(1/60,false);
+    assert.ok(lead.s-car.s>6);
+    slowest=Math.min(slowest,car.speed);
+  }
+  assert.ok(slowest<mphToMetersPerSecond(70));
 });

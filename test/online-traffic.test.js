@@ -57,3 +57,20 @@ test('acknowledged contact is not replayed as a second impact',()=>{
   assert.equal(prediction.feedback.length,0);
   assert.ok(prediction.drive.speed>34);
 });
+
+test('the room and the delayed local view follow the same drift through a merge',()=>{
+  const game=new Drive(()=>.6);
+  game.reset(0);
+  game.addTraffic(100,2);
+  const car=game.traffic[0];
+  car.check=999;
+  game.speed=car.speed;
+  for(let frame=0;frame<60;frame++) {
+    if(frame===5) car.nextLane=3;
+    const pose=trafficPose({...car,distance:car.s},.15);
+    for(let i=0;i<9;i++) game.updateTraffic(ONLINE_TICK,false);
+    assert.ok(Math.abs(pose.x-car.x)<1e-8);
+    assert.ok(Math.abs(pose.vx-car.vx)<1e-8);
+  }
+  assert.equal(car.lane,3);
+});

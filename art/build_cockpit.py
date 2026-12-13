@@ -38,19 +38,20 @@ leather = material('Nappa leather', (.034, .033, .035), .52)
 dash_leather = material('Soft dash leather', (.030, .030, .033), .66)
 carbon = material('Carbon fiber', (.16, .165, .18), .38, .25)
 piano = material('Piano black', (.006, .007, .009), .10, .15)
-chrome = material('Chrome', (.80, .81, .83), .07, 1)
-aluminum = material('Brushed aluminum', (.56, .57, .59), .30, 1)
+chrome = material('Chrome', (.80, .81, .83), .16, .86)
+aluminum = material('Brushed aluminum', (.45, .47, .51), .30, .72)
 alcantara = material('Microfiber', (.040, .041, .046), .96)
 headliner = material('Black headliner', (.030, .031, .035), .94)
 pillar_trim = material('Windshield trim', (.034, .037, .043), .79)
 window_seal = material('Window seals', (.031, .035, .042), .63)
 glazing = material('Windshield glazing', (.27, .38, .51), .11)
 rubber = material('Switch rubber', (.030, .032, .037), .58)
-thread = material('Red stitch', (.62, .040, .035), .78)
+thread = material('Red stitch', (.46, .039, .025), .78)
 # Two ambient-light colors: the game can retint both at load time.
-ambient = material('Ambient light', (.25, .80, 1.0), .34, glow=2.6)
-ambient_accent = material('Ambient accent', (.55, .32, 1.0), .34, glow=2.6)
+ambient = material('Ambient light', (.011, .18, 1.0), .34, glow=2.6)
+ambient_accent = material('Ambient accent', (.061, .020, .58), .34, glow=2.6)
 icon = material('Button icon', (.78, .84, .90), .4, glow=.65)
+bordeaux = material('Bordeaux leather', (.219,.009,.015), .53)
 hazard = material('Hazard red', (.90, .06, .05), .35, glow=1.0)
 
 
@@ -63,7 +64,7 @@ def empty(name, position, parent=None):
 
 
 shell = empty('CabinShell', (0, 0, 0))
-wheel_base = empty('SteeringColumn', (-.243, -.520, -.98))
+wheel_base = empty('SteeringColumn', (-.172, -.455, -.741))
 wheel_base.rotation_euler.x = radians(-12)
 wheel = empty('SteeringWheel', (0, 0, 0), wheel_base)
 
@@ -114,6 +115,7 @@ def pipe(name, points, radius, mat, parent=shell, closed=False, sides=2, smooth_
     data.bevel_resolution = min(sides, 1) if LOW else sides
     data.use_fill_caps = True
     if smooth_path:
+        data.resolution_u = 2 if LOW else 5
         spline = data.splines.new('BEZIER')
         spline.bezier_points.add(len(points)-1)
         for point, value in zip(spline.bezier_points, points):
@@ -134,60 +136,141 @@ def pipe(name, points, radius, mat, parent=shell, closed=False, sides=2, smooth_
 # Dashboard: a stitched leather top, a full-width carbon trim band with chrome
 # edges and an ambient light line above it, and a leather lower dash.
 # The driver sits left of center, so the passenger side of the cabin is wider:
-# the right pillar and door sit RIGHT_WIDEN farther out. Every dash piece ends
-# at DASH_RIGHT, inside the right door, so none shows past the pillar.
-RIGHT_WIDEN = .30
-DASH_RIGHT = 1.76
+# the right pillar and door sit RIGHT_WIDEN farther out.
+RIGHT_WIDEN = .65
 
 
-def span(left, right=DASH_RIGHT):
-    return (left+right)/2, right-left
+# Sweep the dashboard in transverse sections. The fascia rolls toward the
+# driver at the doors, dips at the center stack and rises over the instruments.
+def surface(name, rows, mat, parent=shell, invert=False, smooth=True):
+    count = len(rows[0])
+    faces = []
+    for r in range(len(rows)-1):
+        for j in range(count-1):
+            i = r*count+j
+            face = (i, i+1, i+1+count, i+count)
+            faces.append(face[::-1] if invert else face)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([coords(*p) for row in rows for p in row], [], faces)
+    for poly in mesh.polygons:
+        poly.use_smooth = smooth
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    return finish(obj, name, mat, parent)
 
 
-x, w = span(-.96)
-box('Dash top', (x, -.551, -1.53), (w, .264, .69), dash_leather, .092, -5)
-x, w = span(-.99)
-box('Dash face', (x, -.612, -1.26), (w, .31, .53), leather, .060, -5)
-x, w = span(-1.015)
-box('Lower dash', (x, -.828, -1.16), (w, .31, .54), leather, .074)
-x, w = span(-.97, DASH_RIGHT-.02)
-box('Trim band', (x, -.535, -.985), (w, .070, .030), carbon, .010, -5)
-for y in (-.4995, -.5705):
-    pipe('Trim chrome edge', [(-.97, y, -.972), (DASH_RIGHT-.03, y, -.972)], .0018, chrome, sides=1)
-pipe('Dash ambient line', [(-.97,-.4905,-.986),(-.40,-.4905,-.983),(.30,-.4905,-.983),
-     (1.10,-.4905,-.985),(DASH_RIGHT-.04,-.4905,-.99)], .0022, ambient, smooth_path=True)
-for n in range(0 if LOW else 72):
-    x = -.81+n*.027
-    z = -1.037-.09*(x-.17)**2
-    pipe('Dash stitching', [(x,-.472,z),(x+.012,-.474,z+.001)], .00125, thread, sides=0)
-box('Console bridge', (.44, -.825, -.975), (.41, .44, .36), dash_leather, .085, -21)
+def cross_section(x, height, depth):
+    wing = min(1, max(0, (abs(x-.31)-.44)/.94))
+    shoulder = exp(-((x+.16)/.31)**4)
+    valley = exp(-((x-.36)/.34)**2)
+    # Roll the end caps inboard and down to meet the window sills.
+    end = max(0, abs(x-.326)-.995)/.265
+    return (x, height+.046*wing**2+.032*shoulder-.014*valley-.101*end**2,
+            depth+.152*wing**2-.028*shoulder-.025*valley+.25*end**2)
 
 
-def turbine_vent(label, x, y, z, radius=.050):
-    """Round jet-turbine vent: chrome bezel, a lit ring, radial vanes, hub."""
-    cylinder(label+' vent bezel', (x, y, z), radius, .030, chrome, angle=-5)
-    cylinder(label+' vent glow ring', (x, y, z+.002), radius*.90, .032, ambient, angle=-5)
-    cylinder(label+' vent throat', (x, y, z+.004), radius*.82, .034, piano, angle=-5)
-    vanes = 6 if LOW else 10
-    for i in range(vanes):
-        a = tau*i/vanes
-        r = radius*.45
-        box(label+' vent vane', (x+cos(a)*r, y+sin(a)*r, z+.016), (radius*.72, .0035, .009),
-            aluminum, .0008, -5, roll=degrees(a)+12)
-    cylinder(label+' vent hub', (x, y, z+.022), radius*.24, .016, aluminum, angle=-5)
-    cylinder(label+' vent hub cap', (x, y, z+.031), radius*.15, .004, piano, angle=-5)
+steps = 36 if LOW else 88
+stations = [-.932+2.516*i/steps for i in range(steps+1)]
 
 
-turbine_vent('Outer left', -.72, -.535, -.962)
-turbine_vent('Center left', .245, -.535, -.962)
-turbine_vent('Center right', .695, -.535, -.962)
-turbine_vent('Outer right', 1.12, -.535, -.962)
+def sweep(name, profile, mat):
+    surface(name, [[cross_section(x,y,z) for y,z in profile] for x in stations], mat)
 
-# Light switch panel left of the wheel: four backlit buttons in piano black.
-box('Light switch panel', (-.585, -.536, -.966), (.120, .052, .010), piano, .006, -5)
-for i, (bx, by) in enumerate(((-.611, -.524), (-.559, -.524), (-.611, -.548), (-.559, -.548))):
-    box('Light switch', (bx, by, -.960), (.040, .019, .006), rubber, .003, -5)
-    box('Light switch icon', (bx, by, -.9565), (.012, .003, .001), icon, 0, -5)
+
+def welt(name, y, z, radius, mat):
+    pipe(name, [cross_section(x,y,z) for x in stations], radius, mat, sides=0 if LOW else 1)
+
+
+sweep('Dash roll', [(-.471,-1.77),(-.400,-1.41),(-.374,-1.23),(-.368,-1.153),
+                    (-.371,-1.110),(-.380,-1.076),(-.392,-1.058),(-.406,-1.056),
+                    (-.415,-1.068)], dash_leather)
+sweep('Undercut', [(-.411,-1.058),(-.421,-1.088),(-.446,-1.073)], piano)
+sweep('Wraparound twill', [(-.419,-1.079),(-.437,-1.055),(-.483,-1.032),
+                           (-.545,-1.017),(-.564,-1.019),(-.572,-1.027)], carbon)
+# The lower edge of the leather fascia terminates over open footwells.
+# A separate floor and firewall prevent the outside road showing through.
+sweep('Knee bolster',[(-.562,-1.030),(-.589,-1.06),(-.63,-1.14),(-.64,-1.24)],leather)
+box('Footwell firewall',(.21,-.945,-1.435),(2.50,.84,.13),headliner,.06)
+box('Carpet',(.22,-1.155,-.65),(2.50,.075,1.65),headliner,.025)
+for x in [-.217,.876]:
+    box('Floor mat',(x,-1.103,-.92),(.681,.023,.79),rubber,.011)
+    for side in [-1,1]:
+        pipe('Overlocked border',[(x+side*.31,-1.089,z) for z in (-1.29,-.59)],.003,alcantara)
+    for i in range(0 if LOW else 12):
+        box('Carpet rib',(x+.038*(i-5.5),-1.089,-.851),(.012,.004,.36),headliner,.001)
+    pipe('Footwell LED',[(x-.22,-.648,-1.197),(x+.22,-.648,-1.197)],.002,ambient_accent)
+box('Glove compartment',(.99,-.677,-1.151),(1.014,.222,.214),leather,.052,-8)
+pipe('Glove box shut line',[(.509,-.603,-1.031),(.94,-.604,-1.031),(1.43,-.574,-1.025)],.0025,piano)
+box('Glove latch',(.89,-.641,-1.025),(.156,.028,.016),piano,.006)
+box('Glove release',(.89,-.640,-1.013),(.098,.006,.008),aluminum,.002)
+# Stamped pedals with rubber traction buttons and suspended arms.
+for label,x,w,h,y,z in [('Foot rest',-.520,.115,.255,-.948,-1.154),
+                        ('Brake',-.268,.156,.101,-.926,-1.071),
+                        ('Throttle',-.068,.084,.199,-.971,-1.114)]:
+    if label!='Foot rest':
+        pipe(label+' lever',[(x,-.63,-1.235),(x,-.77,-1.213),(x,y,z-.017)],.017,rubber)
+    box(label+' pad',(x,y,z),(w+.012,h+.012,.030),rubber,.012,-16)
+    box(label+' face',(x,y+.005,z+.017),(w,h,.009),aluminum,.004,-16)
+    rows=3 if label=='Brake' else 6
+    cols=5 if label=='Brake' else 3
+    for j in range(rows):
+        dy=h*.79*(j/(rows-1)-.5)
+        for i in range(cols):
+            dx=w*.75*(i/(cols-1)-.5)
+            box(label+' grip',(x+dx,y+.007+dy*.961,z+.023-dy*.276),
+                (.013,.012,.005),rubber,0 if LOW else .002,-16)
+
+
+welt('Upper piping',-.403,-1.055,.0025,leather)
+welt('Ambient diffuser',-.416,-1.061,.005,ambient_accent)
+welt('Light guide',-.415,-1.056,.0023,ambient)
+welt('Fascia lower return',-.568,-1.019,.005,aluminum)
+welt('Trim highlight',-.566,-1.014,.0015,chrome)
+welt('Footwell illumination',-.579,-1.027,.002,ambient_accent)
+welt('Glovebox seam',-.625,-1.054,.0018,piano)
+if not LOW:
+    for y,z in [(-.376,-1.089),(-.379,-1.081)]:
+        for j in range(121):
+            x=-.9+.020*j
+            pipe('Saddle thread', [cross_section(x,y,z),cross_section(x+.012,y,z)],
+                 .00092,thread,sides=0)
+    for j in range(4):
+        welt('Defrost louver',-.383-.004*j,-1.292-.026*j,.005,piano)
+
+
+def ring(name,x,y,z,radius,thickness,mat,parent=shell,n=48):
+    count = min(n,20) if LOW else n
+    pipe(name,[(x+radius*cos(tau*i/count),y+radius*sin(tau*i/count),z)
+               for i in range(count)],thickness,mat,parent,closed=True,sides=0 if LOW else 1)
+
+
+# Unbroken carbon insert. The ignition and headlight controls sit
+# below the stitched upper roll. The center of the dash has no outlets.
+cylinder('Ignition recess',(.085,-.503,-1.014),.030,.042,piano)
+ring('Ignition bezel',.085,-.503,-.990,.024,.003,aluminum)
+cylinder('Ignition',(.085,-.503,-.989),.019,.006,hazard)
+for y,w in [(-.499,.018),(-.505,.012)]:
+    box('Start inlay',(.085,y,-.985),(w,.002,.001),icon,0)
+for j in range(3):
+    x=-.625+j*.046
+    box('Light switch',(x,-.513,-.956),(.044,.039,.03),piano,.005)
+    ring('Backlit symbol',x,-.513,-.940,.006,.001,icon,n=12)
+    box('Key chrome',(x,-.527,-.939),(.031,.003,.002),aluminum,0)
+# Inlaid passenger-side performance script and satin trim.
+for j in range(5):
+    box('Speed inlay',(.782+j*.013,-.484,-1.026),(.008,.026,.004),aluminum,.001,roll=-25)
+for i, word in enumerate(['A','M','G']):
+    font=bpy.data.curves.new('Sport script','FONT')
+    font.body=word
+    font.size=.035
+    font.shear=.24
+    font.extrude=.0006
+    letter=bpy.data.objects.new('Sport script',font)
+    bpy.context.collection.objects.link(letter)
+    letter.location=coords(.851+.029*i,-.496,-1.019+i*.005)
+    letter.rotation_euler.x=radians(90)
+    finish(letter,'Sport script',aluminum,shell)
+
 
 # ---------------------------------------------------------------------------
 # Windshield, pillars and doors; the right side is widened by RIGHT_WIDEN.
@@ -195,8 +278,8 @@ for i, (bx, by) in enumerate(((-.611, -.524), (-.559, -.524), (-.611, -.548), (-
 # WindshieldGlass, LeftDoorGlass and RightDoorGlass with its own refraction.
 # A low, steeply raked screen: the base sits far out over the dash and the
 # top comes back over the driver's head, so the roof line stays low.
-GLASS_BASE = (1.40, -.608, -1.45)
-GLASS_TOP = (.84, .330, -.49)
+GLASS_BASE = (.936, -.47, -1.45)
+GLASS_TOP = (.658, .282, -.51)
 
 
 def glass_station(t):
@@ -248,10 +331,38 @@ for column,side in enumerate((-1,1)):
     roundover = pillar.modifiers.new('Soft edge','BEVEL')
     roundover.width=.009
     roundover.segments=1 if LOW else 3
+    # Tucked felt seam at the windshield edge, with the rubber seal above it.
+    pipe('Pillar gasket',[(x-side*.040,y,z+.020) for x,y,z in points],
+         .007,window_seal,sides=1)
+    if not LOW:
+        pipe('Pillar return',[(x+side*.033,y,z+.030) for x,y,z in points],
+             .005,headliner,sides=2)
     x = points[0][0]
-    box('Door upper trim', (x,-.61,-.72), (.23,.15,1.1), carbon, .043)
-    pipe('Door ambient strip', [(x-side*.10,-.578,-.19),(x-side*.105,-.552,-.66),(x-side*.145,-.518,-1.08)],
-         .0035, ambient_accent, smooth_path=True)
+    # Tapering door caps, upholstered inserts and machined seat controls.
+    edge=x-side*.111
+    box('Corner infill',(x-side*.032,-.575,-1.25),(.204,.263,.436),dash_leather,.073)
+    box('Side panel',(x,-.802,-.686),(.172,.713,1.68),leather,.059)
+    box('Beltline',(x-side*.040,-.463,-.704),(.15,.115,1.513),dash_leather,.045)
+    def along(y,z,inset=0):
+        return (edge-side*inset,y,z)
+    for label,dy,r,m in [('Door blade',0,.012,piano),('Ice blue edge',.009,.003,ambient),
+                         ('Violet line',-.101,.003,ambient_accent)]:
+        pipe(label,[along(y+dy,z,.018) for y,z in
+             [(-.49,-1.41),(-.485,-1.13),(-.496,-.89),(-.55,-.47),(-.564,.13)]],r,m,smooth_path=True)
+    box('Bordeaux door insert',along(-.598,-.739),(.027,.186,1.045),bordeaux,.012)
+    box('Seat switch recess',along(-.583,-.955,.022),(.019,.109,.30),piano,.009)
+    box('Seat base switch',along(-.604,-.954,.037),(.014,.020,.102),aluminum,.006)
+    box('Seat back switch',along(-.577,-.891,.037),(.014,.074,.019),aluminum,.006,-19)
+    for j in range(3):
+        box('Memory preset',along(-.604,-1.076+j*.024,.038),(.012,.018,.019),chrome,.004)
+    pipe('Handle surround',[along(-.586,-.786,.030),along(-.549,-.734,.065),
+         along(-.557,-.592,.068),along(-.614,-.536,.034)],.012,aluminum,smooth_path=True)
+    box('Elbow rest',along(-.745,-.640,.031),(.177,.115,.90),leather,.052,-7)
+    box('Switch bank',along(-.663,-.872,.069),(.116,.027,.258),piano,.012,-7)
+    for j in range(2):
+        for i in range(2):
+            box('Window rocker',along(-.648-j*.009,-.925+j*.073,.045+i*.043),(.032,.014,.054),rubber,.006,-7)
+            box('Window edge',along(-.638-j*.009,-.947+j*.073,.045+i*.043),(.029,.004,.007),aluminum,.001)
 
 
 def close_panel(name, points, mat, thickness):
@@ -315,83 +426,191 @@ pipe('Padded windshield header', header, .031, pillar_trim, sides=3)
 
 
 # ---------------------------------------------------------------------------
-# Freestanding widescreen driver display in a slim piano-black frame, with a
-# low leather cowl behind it. DriverDisplay keeps its name: the game mounts
-# the live cluster canvas on it.
-box('Cluster cowl', (-.243,-.452,-1.16), (.48,.19,.30), dash_leather, .050)
-box('Cluster frame', (-.243,-.420,-1.006), (.396,.170,.016), piano, .010, 4)
-pipe('Cluster frame chrome', [(-.443,-.334,-.999),(-.043,-.334,-.999)], .0016, chrome, sides=1)
-driver_screen = empty('DriverDisplay', (-.243,-.420,-.997), shell)
-driver_screen.rotation_euler.x = radians(4)
+# Recessed binnacle, short eyebrow and shadow gap around the digital cluster.
+CX = -.218
+box('Binnacle', (CX,-.421,-1.133), (.48,.218,.256), dash_leather, .053)
+box('Instrument surround',(CX,-.404,-.996),(.421,.188,.042),aluminum,.018)
+box('Cluster black mask',(CX,-.404,-.982),(.415,.182,.023),piano,.011)
+driver_screen = empty('DriverDisplay', (CX,-.404,-.969), shell)
+brow = [(CX+x, -.304-.067*(x/.23)**6,-.958-.041*(x/.23)**2)
+        for x in [i*.0115 for i in range(-20,21)]]
+pipe('Instrument hood',brow,.011,dash_leather)
+pipe('Hood edge',[(x,y-.007,z+.006) for x,y,z in brow],.0018,aluminum,sides=0)
 
-# Portrait center touchscreen leaning toward the driver, with a physical
-# button bar along its top edge: climate, hazard lights, defrost, volume.
-SCREEN = (.470, -.505, -.935)
-box('Center screen case', (SCREEN[0], SCREEN[1], SCREEN[2]-.014), (.244, .344, .022), piano, .012, -14)
-box('Screen stand', (SCREEN[0], -.66, -1.00), (.12, .20, .10), piano, .030, -14)
-console_screen = empty('ConsoleDisplay', (SCREEN[0], SCREEN[1], SCREEN[2]-.002), shell)
-console_screen.rotation_euler.x = radians(-14)
-bar_y, bar_z = -.318, -.978
-box('Button bar', (SCREEN[0], bar_y, bar_z), (.244, .030, .040), piano, .008, -14)
-pipe('Button bar chrome', [(SCREEN[0]-.12, bar_y-.0155, bar_z+.018),
-     (SCREEN[0]+.12, bar_y-.0155, bar_z+.018)], .0014, chrome, sides=1)
-for i, offset in enumerate((-.095, -.060, -.025, .025, .060, .095)):
-    box('Climate key', (SCREEN[0]+offset, bar_y, bar_z+.017), (.030, .016, .006), rubber, .003, -14)
-    box('Climate key icon', (SCREEN[0]+offset, bar_y, bar_z+.0205), (.010, .003, .001), icon, 0, -14)
-box('Hazard button', (SCREEN[0], bar_y, bar_z+.019), (.020, .018, .008), piano, .004, -14)
-box('Hazard triangle', (SCREEN[0], bar_y, bar_z+.0235), (.011, .009, .001), hazard, 0, -14)
-cylinder('Volume roller', (SCREEN[0]+.132, bar_y, bar_z+.010), .011, .024, aluminum, vertices=20)
+# Portrait display runs down into the tunnel. Tilted about the horizontal axis.
+SCREEN = (.317,-.546,-.898)
+box('Console bridge',(.317,-.673,-1.173),(.414,.56,.36),leather,.071,-21)
+box('Polished perimeter',(.317,-.554,-.923),(.308,.364,.038),aluminum,.016,-21)
+box('Center screen case',(.317,-.550,-.911),(.301,.357,.021),piano,.010,-21)
+console_screen=empty('ConsoleDisplay', SCREEN, shell)
+console_screen.rotation_euler.x=radians(-21)
+for side in [-1,1]:
+    x=.317+side*.162
+    pipe('Console stitching rail',[(x,-.405,-.989),(x,-.484,-.946),
+         (x+side*.011,-.715,-.836),(x+side*.048,-1.02,-.47)],.012,leather,smooth_path=True)
+    pipe('Tunnel light guide',[(x,-.410,-.977),(x,-.484,-.930),
+         (x+side*.011,-.715,-.82),(x+side*.048,-1.02,-.456)],.002,ambient_accent,smooth_path=True)
+box('Haptic strip',(.317,-.713,-.828),(.292,.032,.024),piano,.006,-21)
+for i in range(7):
+    x=.317+(i-3)*.039
+    if i==3:
+        pipe('Hazard triangle',[(x-.008,-.718,-.814),(x,-.705,-.819),(x+.008,-.718,-.814)],
+             .0016,hazard,closed=True)
+    else:
+        box('Key inlay',(x,-.712,-.815),(.013,.002,.002),icon,0)
+
+
+# Continuous carbon center tunnel with sliding lid, handrest and twin seams.
+box('Transmission tunnel',(.317,-.966,-.477),(.421,.387,1.106),leather,.064)
+box('Covered storage',(.317,-.805,-.637),(.334,.098,.455),carbon,.040,-5)
+box('Lid inset',(.317,-.751,-.614),(.292,.012,.322),piano,.005,-5)
+box('Sliding lid',(.317,-.745,-.614),(.281,.011,.309),carbon,.005,-5)
+box('Lid pull',(.317,-.729,-.700),(.159,.013,.022),aluminum,.006,-5)
+box('Padded armrest',(.317,-.760,-.202),(.368,.166,.409),leather,.066)
+for side in [-1,1]:
+    xx=.317+side*.175
+    for dx,mat,r in [(0,aluminum,.004),(.014,ambient_accent,.0025),(.027,leather,.013)]:
+        pipe('Console edge',[(xx+side*dx,y,z) for y,z in [(-.678,-.839),(-.738,-.788),
+             (-.770,-.53),(-.743,-.349),(-.697,-.24)]],r,mat,smooth_path=True)
+    box('Seat cushion',(.317+.58*side,-.877,-.312),(.667,.206,.692),bordeaux,.086,-8)
+    for d in [-1,1]:
+        box('Seat bolster',(.317+.58*side+.276*d,-.809,-.307),(.149,.185,.728),leather,.068,-8)
+    if not LOW:
+        for j in range(7):
+            box('Quilted bolster',(.317+.58*side+(j-3)*.058,-.779,-.325),(.056,.040,.516),bordeaux,.018,-8)
+
 
 # ---------------------------------------------------------------------------
 # Sport steering wheel: round top, flat bottom, nappa rim with microfiber
 # grips, twin spokes with touch-control pads, two drive-mode dials, aluminum
 # paddles and a leather airbag cover.
-RIM = .215
-BOTTOM = -.168
+RIM = .218
+BOTTOM = -.172
 
 
-def smooth_max(a, b, k=60):
-    return log(exp(k*a)+exp(k*b))/k
+def rim_point(a):
+    x,y = RIM*cos(a),RIM*sin(a)
+    # A continuous tangent through the transition onto the flat bottom.
+    y = log(exp(72*y)+exp(72*BOTTOM))/72
+    return (x,y,.004+.011*sin(a))
 
 
-def rim_point(a, lift=0):
-    x, y = RIM*cos(a), RIM*sin(a)
-    return (x, smooth_max(y, BOTTOM), .006+.016*sin(a)+lift)
+def grip_section(a, phase, extra=0):
+    # Palm bulges and sculpted thumb rests at ten and two o'clock.
+    thumb = exp(-((sin(a)-.38)/.19)**2)
+    palm = cos(a)**8
+    radial = .021+.005*palm+.008*thumb+extra
+    x,y,z=rim_point(a)
+    nx,ny=cos(a),sin(a)
+    if ny<-.70:
+        nx*=max(.0,1-(abs(ny)-.70)*9)
+        ny=-1
+    normal=(nx*nx+ny*ny)**.5
+    return (x+nx/normal*(radial*cos(phase)-thumb*.006),
+            y+ny/normal*(radial*cos(phase)-thumb*.006),
+            z+(.023+.004*palm+extra)*sin(phase))
 
 
-rim = [rim_point(i*tau/96) for i in range(96)]
-pipe('Wheel rim', rim, .022, leather, wheel, closed=True, sides=4)
-for side in (-1, 1):
-    grip = [rim_point(radians(a)) for a in range(-30, 34, 3)]
-    grip = [(side*abs(x), y, z) for x, y, z in grip]
-    pipe('Microfiber grip', grip, .0236, alcantara, wheel, sides=4, smooth_path=True)
-    for n in range(0 if LOW else 12):
-        a = radians(-27+n*5)
-        x, y, z = rim_point(a)
-        x = side*abs(x)*.905
-        pipe('Wheel stitching', [(x, y, z+.023), (x-side*.004, y+.006, z+.022)],
-             .0012, thread, wheel, sides=0)
-    # Twin spokes in piano black with chrome edges, a touch pad between them.
-    for y0, y1 in ((.030, .045), (-.030, -.028)):
-        pipe('Wheel spoke', [(side*.060, y0, .022), (side*.200, y1, .010)], .010, piano, wheel, sides=2)
-        pipe('Spoke chrome', [(side*.070, y0+.011*(1 if y0 > 0 else -1), .028),
-             (side*.195, y1+.011*(1 if y0 > 0 else -1), .016)], .0018, chrome, wheel, sides=1)
-    box('Touch pad', (side*.130, .006, .026), (.074, .046, .007), piano, .008, parent=wheel)
-    for row in range(3):
-        box('Touch pad icon', (side*.130, .022-row*.016, .0305), (.016-row*.004, .003, .001),
-            icon, 0, parent=wheel)
-    # Drive-mode dial with a small lit display, hanging below each spoke.
-    cylinder('Drive dial ring', (side*.118, -.078, .020), .024, .016, aluminum, wheel, vertices=28)
-    cylinder('Drive dial face', (side*.118, -.078, .029), .018, .004, piano, wheel, vertices=24)
-    box('Drive dial display', (side*.118, -.078, .0315), (.016, .008, .001),
-        hazard if side < 0 else ambient, 0, parent=wheel)
-    pipe('Dial stem', [(side*.080, -.032, .018), (side*.110, -.060, .018)], .007, piano, wheel, sides=1)
-    # Carbon shift paddles sit behind the rim and turn with the wheel.
-    box('Paddle shifter', (side*.172, .020, -.030), (.036, .080, .005), carbon, .004, parent=wheel)
-box('Lower spoke', (0, -.100, .016), (.056, .100, .012), piano, .006, parent=wheel)
-box('Lower spoke insert', (0, -.104, .0225), (.018, .074, .002), aluminum, .0008, parent=wheel)
-box('Airbag cover', (0, -.004, .030), (.114, .092, .034), leather, .016, parent=wheel)
-box('Airbag badge', (0, .006, .048), (.030, .016, .003), chrome, .004, parent=wheel)
+for start,end,mat in [(-34,41,alcantara),(41,139,leather),(139,214,alcantara),(214,326,carbon)]:
+    segments=18 if LOW else 46
+    sides=10 if LOW else 22
+    surface('Hand-formed rim',[[grip_section(radians(start+(end-start)*i/segments),tau*j/sides)
+            for j in range(sides+1)] for i in range(segments+1)],mat,wheel,invert=True)
+    pipe('Rim seam',[grip_section(radians(start),tau*j/sides,.0006)
+         for j in range(sides)],.0013,piano,wheel,closed=True,sides=0)
+    if not LOW:
+        for deg in range(start+2,end-1,3):
+            pipe('Rim cross stitch',[grip_section(radians(deg),2.46,.001),
+                 grip_section(radians(deg+1.6),2.23,.001)],.0011,thread,wheel,sides=0)
+for a in (88,92):
+    pipe('Center marker edge',[grip_section(radians(a),tau*j/16,.0008)
+         for j in range(16)],.001,thread,wheel,closed=True,sides=0)
+surface('Twelve oclock stripe',[[grip_section(radians(a),tau*j/16,.0007)
+        for j in range(17)] for a in (88,90,92)],thread,wheel,invert=True)
+
+
+def spoke(name, points, depth, thickness, mat, bevel=.003):
+    # Extrude a shaped face and bevel the perimeter for a narrow specular rim.
+    mesh=bpy.data.meshes.new(name)
+    mesh.from_pydata([coords(x,y,depth) for x,y in points],[],[tuple(range(len(points)))])
+    if mesh.polygons[0].normal.y>0:
+        mesh.flip_normals()
+    obj=bpy.data.objects.new(name,mesh)
+    bpy.context.collection.objects.link(obj)
+    finish(obj,name,mat,wheel)
+    obj.modifiers.new('Thickness','SOLIDIFY').thickness=thickness
+    lip=obj.modifiers.new('Roundover','BEVEL')
+    lip.width=bevel
+    lip.segments=1 if LOW else 3
+    obj.modifiers.new('Edge normals','WEIGHTED_NORMAL').keep_sharp=True
+
+
+for side in [-1,1]:
+    def mirror(points):
+        return [(x*side,y) for x,y in points]
+    # Two separate tapering spokes with a slender air gap between them.
+    for edge in [[(.047,.034),(.204,.042),(.197,.010),(.048,-.002)],
+                 [(.044,-.009),(.197,.004),(.187,-.027),(.050,-.045)]]:
+        spoke('Spoke trim',mirror(edge),.028,.029,aluminum)
+        spoke('Piano key',mirror([(x,.5*(edge[0][1]+edge[-1][1])+
+              (y-.5*(edge[0][1]+edge[-1][1]))*.78) for x,y in edge]),.032,.010,piano)
+    # Trackpad in a small metal bezel and paired backlit switches.
+    box('Thumb control frame',(side*.146,.022,.034),(.026,.022,.004),aluminum,.002,parent=wheel)
+    box('Thumb control',(side*.146,.022,.036),(.021,.018,.004),rubber,.002,parent=wheel)
+    for x in (.092,.119,.171):
+        px=side*x
+        if x==.119:
+            pipe('Return symbol',[(px+.004,.026,.034),(px-.002,.022,.034),
+                 (px+.004,.018,.034)],.0012,icon,wheel,sides=0)
+        else:
+            ring('Thumb icon',px,.022,.034,.004,.0011,icon,wheel,n=10)
+    box('Rocker switch',(side*.143,-.012,.035),(.029,.009,.007),aluminum,.003,parent=wheel)
+    for x in (.094,.117,.172):
+        box('Rocker icon',(side*x,-.014,.034),(.009,.002,.001),icon,0,parent=wheel)
+    if not LOW:
+        for i in range(-4,5):
+            box('Rocker knurl',(side*.143+i*.0027,-.012,.039),(.001,.007,.0008),piano,0,parent=wheel)
+    spoke('Shift paddle',mirror([(.132,-.049),(.155,-.061),(.177,-.005),
+          (.162,.091),(.138,.100),(.145,.025)]),-.032,.010,aluminum)
+    box('Paddle mark',(side*.153,.074,-.031),(.014,.003,.001),piano,0,parent=wheel)
+    if side>0:
+        box('Upshift mark',(.153,.074,-.031),(.003,.014,.001),piano,0,parent=wheel)
+    spoke('Dial stem',mirror([(.074,-.023),(.134,-.014),(.129,-.080),(.101,-.082)]),.016,.018,piano)
+    x,y=side*.118,-.077
+    cylinder('Drive mode selector',(x,y,.022),.030,.028,aluminum,wheel)
+    cylinder('Dial face',(x,y,.036),.026,.006,piano,wheel)
+    ring('Mode light',x,y,.040,.022,.0016,hazard if side>0 else ambient,wheel)
+    if side>0:
+        pipe('Sport symbol',[(x+dx,y+dy,.040) for dx,dy in
+             [(.008,.009),(-.005,.009),(-.009,.003),(.009,-.003),(.005,-.009),(-.008,-.009)]],
+             .002,icon,wheel,sides=0)
+    else:
+        for i in range(3):
+            box('Drive settings',(x-.007+i*.007,y,.040),(.003,.013+i*.003,.001),icon,0,parent=wheel,roll=-22)
+    spoke('Lower fork',mirror([(.004,-.056),(.050,-.043),(.032,-.171),(.008,-.171)]),.015,.021,aluminum)
+    spoke('Fork cutout',mirror([(.013,-.052),(.040,-.052),(.025,-.150),(.015,-.150)]),.018,.009,piano)
+
+
+# Separate floating, round airbag with leather crown and faceted metal inlay.
+cylinder('Horn pad base',(0,0,.029),.077,.037,piano,wheel,vertices=64)
+ring('Horn pad bezel',0,0,.046,.073,.0032,aluminum,wheel)
+count=28 if LOW else 72
+profile=[(.071,.041),(.070,.051),(.068,.056),(.063,.060),(.055,.062),(.034,.064),(.001,.064)]
+surface('Airbag', [[(r*cos(tau*i/count),r*sin(tau*i/count),z) for i in range(count+1)]
+        for r,z in profile],leather,wheel)
+ring('Airbag welt',0,0,.061,.059,.0011,rubber,wheel)
+cylinder('Medallion',(0,.003,.064),.044,.002,piano,wheel,vertices=64)
+ring('Badge surround',0,.003,.066,.042,.0025,chrome,wheel)
+for i in range(3):
+    a=tau*i/3
+    def badge(x,y,z):
+        return (x*cos(a)-y*sin(a),.003+x*sin(a)+y*cos(a),z)
+    for side in [-1,1]:
+        surface('Faceted emblem',[[badge(0,0,.072),badge(.005*side,.003,.066)],
+                [badge(0,.041,.067),badge(.0005*side,.041,.066)]],
+                chrome if side>0 else aluminum,wheel,invert=side<0,smooth=False)
+
+
 cylinder('Column shroud', (0, 0, -.15), .048, .20, leather, wheel_base)
 # Indicator stalk on the left, gear selector stalk on the right.
 pipe('Indicator stalk', [(-.040, .015, -.080), (-.175, -.004, -.070)], .007, piano, wheel_base, sides=2)
@@ -401,14 +620,14 @@ box('Gear selector tip', (.157, .010, -.075), (.030, .016, .016), aluminum, .006
 
 # ---------------------------------------------------------------------------
 KEEP_SEPARATE = ('Glass',)
-TEXTURED = {'Carbon fiber', 'Nappa leather', 'Soft dash leather'}
+TEXTURED = {'Carbon fiber', 'Nappa leather', 'Soft dash leather', 'Microfiber'}
 
 
 def join_for_export():
     """Batch static and rotating meshes separately by material."""
     batches = defaultdict(list)
     for obj in list(bpy.context.scene.objects):
-        if obj.type in {'CURVE', 'MESH'} and not any(
+        if obj.type in {'CURVE', 'MESH', 'FONT'} and not any(
                 key in obj.name for key in KEEP_SEPARATE):
             batches[(obj.parent, obj.data.materials[0])].append(obj)
     for (parent, mat), objects in batches.items():
@@ -429,6 +648,49 @@ def join_for_export():
             bpy.ops.mesh.select_all(action='SELECT')
             bpy.ops.uv.cube_project(cube_size=.12)
             bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def bake_contacts():
+    """Bake short-range occlusion into vertex colors with no runtime pass.
+
+    Keep the rotating wheel in its own light field so its shadow cannot
+    get stuck to the dash when it turns. Exclude light guides and glass.
+    """
+    from math import sqrt
+    from mathutils.bvhtree import BVHTree
+    bpy.context.view_layer.update()
+    for group in [shell, wheel]:
+        parts = [o for o in group.children if o.type == 'MESH' and 'Glass' not in o.name]
+        vertices = []
+        faces = []
+        for obj in parts:
+            base = len(vertices)
+            vertices.extend(obj.matrix_world @ v.co for v in obj.data.vertices)
+            faces.extend(tuple(base+i for i in poly.vertices) for poly in obj.data.polygons)
+        tree = BVHTree.FromPolygons(vertices, faces)
+        samples = []
+        for i in range(20):
+            a = i*2.399963
+            r = sqrt((i+.5)/20)
+            samples.append(Vector((r*cos(a),r*sin(a),sqrt(1-r*r))))
+        for obj in parts:
+            if obj.active_material.name not in TEXTURED | {'Microfiber','Chrome','Brushed aluminum','Piano black'}:
+                continue
+            mesh = obj.data
+            colors = mesh.color_attributes.new(name='Contact', type='BYTE_COLOR', domain='POINT')
+            mat = obj.matrix_world
+            normal_matrix = mat.to_3x3().inverted().transposed()
+            for v in mesh.vertices:
+                normal = (normal_matrix @ v.normal).normalized()
+                point = mat @ v.co + normal*.0003
+                orient = normal.to_track_quat('Z','Y')
+                blocked = 0
+                for direction in samples:
+                    dist = tree.ray_cast(point, orient @ direction, .065)[3]
+                    if dist is not None:
+                        blocked += (1-dist/.065)**2
+                light = max(.19, 1-1.05*blocked/len(samples))
+                colors.data[v.index].color = (light,light,light,1)
 
 
 def add_preview():
@@ -469,5 +731,7 @@ if not LOW:
 for obj in preview:
     bpy.data.objects.remove(obj, do_unlink=True)
 join_for_export()
+if not LOW:
+    bake_contacts()
 bpy.ops.export_scene.gltf(filepath=str(ART.parent/'assets'/('cockpit-low.glb' if LOW else 'cockpit.glb')),
-                          export_format='GLB')
+                          export_format='GLB', export_vertex_color='ACTIVE')

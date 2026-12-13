@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const types = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary',
-  '.woff2': 'font/woff2',
+  '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2',
 };
 const port = Number(process.env.PORT || 4173);
 const server=createServer(async (req, res) => {

@@ -42,12 +42,12 @@ function glazingMaterial(sidePane) {
         vec2 fromCenter=glass-.5;
         float across=abs(fromCenter.x)*2.;
         float high=smoothstep(.80,1.,glass.y);
-        float low=smoothstep(.10,0.,glass.y);
+        float low=1.-smoothstep(0.,.10,glass.y);
         float side=smoothstep(.70,1.,across);
         float edge=max(max(side,high),low*.7);
         float corner=side*max(smoothstep(.45,1.,abs(fromCenter.y)*2.),high);
         float visor=smoothstep(.84,.90,glass.y);
-        float wash=exp(-pow((glass.y-.34+.12*across)*9.,2.))*pow(across,2.8)*lamp;
+        float wash=exp(-pow(abs((glass.y-.34+.12*across)*9.),2.))*pow(across,2.8)*lamp;
 
         vec2 drops=glass*vec2(104.,45.);
         vec2 tile=floor(drops);
@@ -72,21 +72,21 @@ function glazingMaterial(sidePane) {
         // Laminated glass looks green-blue at its edges; a dark sun strip runs
         // across the top; a very faint tint everywhere tells the eye it is there.
         float tint=.022+.06*edge+.05*corner+.051*wash;
-        vec3 paneColor=mix(vec3(.03,.09,.10),vec3(.34,.59,.73),wash*.38);
+        vec3 paneColor=mix(vec3(.03,.09,.10),vec3(.83,.59,.32),wash*.38);
         if(sidePane) tint=.07+.08*side+.044*wash;
         vec3 tone=mix(refracted,paneColor,tint);
-        if(!sidePane) tone=mix(tone,vec3(.012,.016,.024),visor*.78);
+        if(!sidePane) tone=mix(tone,vec3(.012,.016,.024),visor*.49);
 
-        // Veiling glare from the dash and the red accent strip along the base.
-        float dashGlare=exp(-pow((glass.y-.05)*11.,2.));
-        float accentLine=exp(-pow((glass.y-.075-.02*across*across)*60.,2.))*smoothstep(1.,.2,across);
-        tone+=vec3(.045,.05,.06)*dashGlare*.5+vec3(.55,.05,.03)*accentLine*.09;
+        // Veiling glare from the dash and the blue light guide along the base.
+        float dashGlare=exp(-pow(abs((glass.y-.05)*11.),2.));
+        float accentLine=exp(-pow(abs((glass.y-.075-.02*across*across)*60.),2.))*(1.-smoothstep(.2,1.,across));
+        tone+=vec3(.023,.025,.029)*dashGlare*.5+vec3(.09,.30,.68)*accentLine*.075;
 
         // Dust and wiper arcs catch passing streetlights near the frame.
         float dust=smoothstep(.55,.9,noise(glass*vec2(90.,60.)))*edge;
         vec2 wiperPivot=vec2(.30,-.15);
         float arc=abs(length((glass-wiperPivot)*vec2(1.,1.4))-.62);
-        float wiper=exp(-arc*arc*9000.)*smoothstep(.0,.25,glass.y)*smoothstep(.75,.45,glass.y);
+        float wiper=exp(-arc*arc*9000.)*smoothstep(.0,.25,glass.y)*(1.-smoothstep(.45,.75,glass.y));
         tone+=vec3(.55,.70,.85)*(dust*.05+wiper*.05)*(.25+.75*lamp);
 
         // Specular streak and droplets.
@@ -156,7 +156,7 @@ function leatherGrain() {
 }
 
 // simple: the Performance and Ultra Low cabin. Same layout, lighter mesh,
-// plain (not clear-coated) carbon and one cabin light instead of three.
+// plain carbon and fewer local lights.
 export async function loadCockpit(loader,accent,simple=false) {
   const name=simple?'cockpit-low':'cockpit';
   const source=globalThis.NIGHTSHIFT_MODELS?.[name] ?? new URL('./assets/'+name+'.glb',document.baseURI).href;
@@ -179,9 +179,9 @@ export async function loadCockpit(loader,accent,simple=false) {
     if(!carbon.has(part.material)) {
       const old=part.material;
       carbon.set(old,simple ? new T.MeshStandardMaterial({
-        name:old.name,color:old.color,map:weave,roughness:.42,metalness:.2,
+        name:old.name,color:old.color,map:weave,roughness:.38,metalness:.2,vertexColors:old.vertexColors,
       }) : new T.MeshPhysicalMaterial({
-        name:old.name,color:old.color,map:weave,roughness:.42,metalness:.2,
+        name:old.name,color:old.color,map:weave,roughness:.38,metalness:.2,vertexColors:old.vertexColors,
         clearcoat:1,clearcoatRoughness:.12,
       }));
       old.dispose();
@@ -192,28 +192,80 @@ export async function loadCockpit(loader,accent,simple=false) {
     const grain=leatherGrain();
     interior.traverse(part=>{
       const material=part.material;
-      if(!part.isMesh || !/leather/i.test(material.name) || material.bumpMap) return;
+      if(!part.isMesh || !/leather|microfiber/i.test(material.name) || material.bumpMap) return;
       material.bumpMap=grain;
-      material.bumpScale=.6;
-      material.roughnessMap=grain;
+      material.bumpScale=.000062;
+      material.roughnessMap=null;
       material.needsUpdate=true;
     });
   }
-  // Soft key light at head height (kept below the roof so the headliner stays
-  // dark), then the glow the ambient line, the screens and the footwell
-  // lighting would throw onto the dash, wheel and doors.
+  // Project both Cycles lighting states onto the matching fixed geometry.
+  // Inverse view-space rays stay aligned during look-down, FOV changes and
+  // resize. Glass, screens and the turning wheel use their own shading.
+  const mixLight={value:0};
+  const shell=interior.getObjectByName('CabinShell');
+  if(!simple) {
+    const maps=await Promise.all(['fascia','fasciaLamp'].map(async key=>{
+      const tex=await new T.TextureLoader().loadAsync(globalThis.NIGHTSHIFT_CABIN?.[key]??
+        new URL('./assets/'+key+'.webp',document.baseURI).href);
+      tex.colorSpace=T.SRGBColorSpace;
+      tex.anisotropy=4;
+      return tex;
+    }));
+    shell.traverse(obj=>{
+      if(!obj.isMesh||panes.includes(obj))return;
+      const material=obj.material=obj.material.clone();
+      material.customProgramCacheKey=()=> 'nightshift-cabin-indirect-v1';
+      material.onBeforeCompile=shader=>{
+        shader.uniforms.diffuseSky={value:maps[0]};
+        shader.uniforms.diffuseLamp={value:maps[1]};
+        shader.uniforms.lampMix=mixLight;
+        shader.fragmentShader=`
+          uniform sampler2D diffuseSky,diffuseLamp;
+          uniform float lampMix;
+        `+shader.fragmentShader.replace('#include <colorspace_fragment>',`
+          vec2 slope=-vViewPosition.xy/max(vViewPosition.z,.01);
+          vec2 atUV=(slope+vec2(1.8,1.68))/vec2(3.6,2.16);
+          vec4 blue=texture2D(diffuseSky,atUV);
+          vec4 lit=texture2D(diffuseLamp,atUV);
+          vec3 indirect=mix(blue.rgb,lit.rgb,lampMix);
+          // Retain moving highlights and leather relief from the live BRDF.
+          float facing=abs(dot(normal,normalize(vViewPosition)));
+          vec3 detail=gl_FragColor.rgb;
+          vec3 composite=.86*indirect+detail*(.17+.14*(1.-facing));
+          gl_FragColor.rgb=mix(detail,composite,smoothstep(.4,.98,blue.a));
+          #include <colorspace_fragment>
+        `);
+      };
+    });
+  }
+  interior.traverse(part=>{
+    if(!part.isMesh||panes.includes(part))return;
+    const m=part.material;
+    if(m.name==='Ambient light'||m.name==='Ambient accent'){
+      m.emissiveIntensity=m.name==='Ambient light'?2.4:1.15;
+    }
+    // The headliner occludes the sky. The outdoor reflection probe is
+    // strongest on the turned metal around the wheel.
+    m.envMapIntensity=/Chrome|aluminum/.test(m.name)?.65:.29;
+    if(m.name==='Carbon fiber')m.clearcoatRoughness=.29;
+  });
+  const skyLight=new T.HemisphereLight(0xabcaff,0x463662,.47);
+  interior.add(skyLight);
   const cabinLights=[
-    {light:new T.PointLight(0xf2eee6,.40,1.9,2),position:[-.15,-.04,-.45]},
-    {light:new T.PointLight(0x4fd2ff,.20,1.1,2),position:[.10,-.44,-.82]},
-    {light:new T.PointLight(0xa9c8ff,.16,.9,2),position:[.47,-.42,-.78]},
-    {light:new T.PointLight(0x8f63ff,.14,1.2,2),position:[-.10,-.78,-.62]},
+    [0xcee1ff,.11,1.55,-.36,.074,-.68],
+    [0x377bff,.048,.54,-.21,-.417,-.903],
+    [0x527cff,.048,.68,.238,-.529,-.749],
+    [0x5835ff,.11,.8,-.19,-.747,-.966],
+    [0x462aff,.085,.84,.873,-.762,-.88],
+    [0x2546ff,.053,.63,-.67,-.52,-.769],
   ];
-  for(const {light,position} of simple?cabinLights.slice(0,1):cabinLights) {
-    light.position.set(...position);
+  for(const [color,power,reach,x,y,z] of simple?cabinLights.slice(0,2):cabinLights){
+    const light=new T.PointLight(color,power,reach,2);
+    light.position.set(x,y,z);
     interior.add(light);
   }
-  const passingLight=new T.PointLight(0xc4edff,0,1.85,2);
-  passingLight.position.set(.12,.44,-.39);
+  const passingLight=new T.PointLight(0xffc990,0,2.4,2);
   interior.add(passingLight);
 
   function mount(name,canvas,width,height) {
@@ -221,13 +273,14 @@ export async function loadCockpit(loader,accent,simple=false) {
     map.colorSpace=T.SRGBColorSpace;
     map.anisotropy=4;
     const material=new T.MeshBasicMaterial({map,toneMapped:false});
+    material.color.setScalar(.78);
     const screen=new T.Mesh(new T.PlaneGeometry(width,height),material);
     interior.getObjectByName(name).add(screen);
     return map;
   }
 
   const driverMap=mount('DriverDisplay',display.driverCanvas,.380,.157);
-  const consoleMap=mount('ConsoleDisplay',display.consoleCanvas,.224,.320);
+  const consoleMap=mount('ConsoleDisplay',display.consoleCanvas,.277,.307);
   return {
     interior,
     panes,
@@ -239,9 +292,12 @@ export async function loadCockpit(loader,accent,simple=false) {
       }
     },
     wheel:interior.getObjectByName('SteeringWheel'),
-    draw(drive,rpm,streetLight) {
-      for(const material of glazing) material.uniforms.lamp.value=streetLight;
-      passingLight.intensity=.21*streetLight;
+    draw(drive,rpm,exposure) {
+      const {light,sweep,side}=exposure;
+      mixLight.value=light;
+      for(const material of glazing) material.uniforms.lamp.value=light;
+      passingLight.position.set(-.35+side*.43+.41*sweep,.19,-1.11+.77*sweep);
+      passingLight.intensity=light*.57;
       const {clusterChanged,consoleChanged}=display.update(drive,rpm);
       if(clusterChanged) driverMap.needsUpdate=true;
       if(consoleChanged) consoleMap.needsUpdate=true;

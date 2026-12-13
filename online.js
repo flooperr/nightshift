@@ -1,4 +1,4 @@
-import { BARRIER_FACE, Drive, clamp, laneX, trafficBlinker, trafficMergeProgress, MAX_SPEED, ONLINE_DRIVE_FIELDS, ONLINE_TICK } from './driving.js';
+import { BARRIER_FACE, Drive, clamp, laneDrift, laneX, trafficBlinker, trafficMergeProgress, MAX_SPEED, ONLINE_DRIVE_FIELDS, ONLINE_TICK } from './driving.js';
 
 const MAX_PENDING_INPUTS=60;
 const MAX_TRAFFIC_LEAD=.35;
@@ -8,8 +8,11 @@ export function trafficPose(car,age) {
   if(!time) return {...car};
   const mergeTime=car.mergeTime+time;
   const changing=car.lane!==car.nextLane;
-  const x=changing ? laneX(car.lane)+(laneX(car.nextLane)-laneX(car.lane))*trafficMergeProgress(mergeTime) : car.x;
-  const lastX=changing ? laneX(car.lane)+(laneX(car.nextLane)-laneX(car.lane))*trafficMergeProgress(mergeTime-ONLINE_TICK) : car.x;
+  const center=laneX(car.lane);
+  const delta=laneX(car.nextLane)-center;
+  const origin=car.driftTime===undefined ? car.x : center;
+  const x=(changing ? center+delta*trafficMergeProgress(mergeTime) : origin)+laneDrift(car,time);
+  const lastX=(changing ? center+delta*trafficMergeProgress(mergeTime-ONLINE_TICK) : origin)+laneDrift(car,time-ONLINE_TICK);
   const speed=car.speed+car.acceleration*time;
   // The server integrates the new speed first on each simulation tick.
   const distance=car.distance+(car.speed+car.acceleration*(time+ONLINE_TICK)*.5)*time;
@@ -169,7 +172,12 @@ export class OnlineDrive {
     try {
       const socket=new WebSocket(endpoint(server));
       this.socket=socket;
-      const timeout=setTimeout(()=>socket.close(),6500);
+      // The first connection to a sleeping host can take longer than a minute.
+      const waiting=setTimeout(()=>{
+        if(this.socket===socket) this.handlers.waiting?.();
+      },6500);
+      const timeout=setTimeout(()=>socket.close(),75000);
+      const stopWaiting=()=>{clearTimeout(waiting);clearTimeout(timeout);};
       socket.addEventListener('open',()=>{
         if(this.socket===socket) this.send(message);
       });
@@ -179,7 +187,7 @@ export class OnlineDrive {
         try {message=JSON.parse(event.data);} catch {return;}
         switch(message.type) {
           case 'hello':
-            clearTimeout(timeout);
+            stopWaiting();
             this.id=message.id;
             if(message.prediction===true) this.prediction=new DriverPrediction();
             break;
@@ -195,8 +203,8 @@ export class OnlineDrive {
             const frame={
               at:performance.now(),players:new Map(message.players.map(car=>[car.id,car])),
               traffic:new Map(message.traffic.map(([i,generation,x,distance,vx,speed,kind,blinker,braking,
-                acceleration,lane,nextLane,mergeTime])=>[
-                i+':'+generation,{i,x,distance,vx,speed,kind,blinker,braking,acceleration,lane,nextLane,mergeTime},
+                acceleration,lane,nextLane,mergeTime,driftTime])=>[
+                i+':'+generation,{i,generation,x,distance,vx,speed,kind,blinker,braking,acceleration,lane,nextLane,mergeTime,driftTime},
               ])),
             };
             this.frames.push(frame);
@@ -217,7 +225,7 @@ export class OnlineDrive {
         }
       });
       socket.addEventListener('close',()=>{
-        clearTimeout(timeout);
+        stopWaiting();
         if(this.socket!==socket) return;
         const connected=Boolean(this.id);
         this.socket=null;

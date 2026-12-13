@@ -37,6 +37,7 @@ export class RearMirror extends CompatibilityWorld {
     const ctx = this.ctx;
     if (!ctx || (!force && time - this.lastFrame < 1/hz)) return;
     this.lastFrame = time;
+    this.routeDistance=drive.distance;
     this.route = routeFrame(drive.distance);
     const yaw = -drive.heading;
     const angle = this.side*.35 + yaw;
@@ -64,14 +65,26 @@ export class RearMirror extends CompatibilityWorld {
           this.at(rail,.53,far),this.at(rail,.53,near)],'#465167');
       }
     }
-    const dashLength = 13;
+    // Lamp positions and color temperature match the forward view.
+    for(let z=drive.distance%48;z<216;z+=48) {
+      if(z<2)continue;
+      for(const side of [-1,1]){
+        const [x,y,k]=this.at(side*9.22,6.1,z);
+        const [u,v]=this.at(side*9.22,0,z);
+        this.glow(u,v,5*k,'#ffdfad34',.2);
+        this.glow(x,y,1.7*k,'#ffe0b173',.84);
+        ctx.fillStyle='#fff0de';
+        ctx.fillRect(x-.25*k,y,Math.max(1,.5*k),1);
+      }
+    }
+    const dashLength = 13.2;
     const shift = drive.distance % dashLength;
     for (let n=14;n>=-1;n--) {
       const start = n*dashLength+shift;
-      if (start+5.5<=2) continue;
+      if (start+3.55<=2) continue;
       for (const lane of [-1.5,-.5,.5,1.5]) {
         const x = lane*LANE;
-        strip(x-.048,x+.048,Math.max(2,start),start+5.5,start<50?'#abb7c6':'#64768a');
+        strip(x-.048,x+.048,Math.max(2,start),start+3.55,start<50?'#abb7c6':'#64768a');
       }
     }
 

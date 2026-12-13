@@ -19,14 +19,15 @@ Use Node.js 20 or newer. From this directory, run `npm ci`, then `npm run dev`, 
 | Shift down | Right click or Q |
 | Toggle sound | M |
 | Toggle side mirrors | G |
+| Look down at the pedals and center console | Hold V |
 | Pause | Esc |
 
 Phones and tablets have on-screen driving controls. Tap Start Run to enable browser audio. The synthesized inline-six engine follows the RPM, throttle load, and gear changes. Traffic impacts and barrier scrapes use separate sound layers with impact intensity and stereo position.
-The side mirrors show live traffic behind you from the driver’s seat. In WebGL they render the same scene and vehicles as the main camera. The compatibility renderer reuses its own vehicle geometry for the mirror views.
+The side mirrors show live traffic behind you from the driver’s seat. In WebGL they render the same scene and vehicles as the main camera. The compatibility renderer uses multiple views of the same models, with projected geometry for close passes in the mirrors.
 
 The gearbox is automatic until a shift input. Each shift input gives you manual control for five seconds of driving. The first eight redlines are at 31, 48, 65, 83, 101, 119, 135, and 150 mph. Ninth is optional overdrive. Under throttle, selecting one or two gears too high weakens acceleration, three holds speed, and four or more loses speed. Downshifts that would exceed the 7,500 RPM redline are blocked.
 
-Nightshift is played from the left-hand driver’s seat. The default traffic density is 75%. Set density from 0–100% in the pause menu. The setting applies when you resume and carries over to new runs. At 75%, most cars cruise at 70–92 mph, with occasional cars targeting 100–130 mph. At 90–100%, roughly 90–120 cars cruise around 40–62 mph. Cars that get lined up with a neighboring lane stagger themselves by pulling ahead or temporarily dropping below their cruising pace.
+Nightshift is played from the left-hand driver’s seat. The default traffic density is 75%. Set density from 0–100% in the pause menu. The setting applies when you resume and carries over to new runs. At 75%, most cars cruise at 70–92 mph, with occasional cars targeting 100–130 mph. At 90–100%, roughly 90–120 cars cruise around 40–62 mph. Traffic starts at staggered distances. Each driver makes small steering corrections within their lane and adjusts speed around neighboring vehicles. The room server shares these corrections with every driver.
 
 Steer through freeway bends. With the wheel centered, the car holds its heading and can scrape the barrier. Pass close and fast to earn points. Chain passes within about five seconds to build a multiplier up to ×8. Runs start at a standstill and end at Mission Hills. Collisions slow the car and reset the combo, and you can drive on immediately. The car tops out at 150 mph. The game saves your best score, traffic density, and audio setting in your browser.
 
@@ -46,7 +47,9 @@ npm run build
 npm start
 ```
 
-Open [http://localhost:4173](http://localhost:4173), or open the deployment URL when hosting it online with a Node.js or Docker host. The server uses the host's `PORT` environment variable. Use a single running instance for rooms and enable WebSocket upgrades at `/rooms`. The included Dockerfile builds and serves the game on port 4173 by default. `GET /health` reports that the process is accepting requests. A room lives until every driver leaves or the server restarts.
+The generated HTML is excluded from Git. Docker builds it on every deploy. On a clean checkout, `npm start` builds it if missing. After updating an existing checkout, run `npm run build` before restarting. Run `npm run build` to generate `dist/index.html` on its own.
+
+Open [http://localhost:4173](http://localhost:4173), or open the deployment URL when hosting it online with a Node.js or Docker host. The server uses the host's `PORT` environment variable. Use a single running instance for rooms and enable WebSocket upgrades at `/rooms`. The included Dockerfile builds and serves the game on port 4173 by default. Test the source and production file set with `npm test` before deploying. The first connection to a sleeping room server waits up to 75 seconds. `GET /health` reports that the process is accepting requests. A room lives until every driver leaves or the server restarts.
 
 ### Keep the website on Netlify
 
@@ -54,19 +57,39 @@ Deploy the website ZIP to Netlify. Run the included Node.js room server on a hos
 
 ## Rendering and assets
 
-The primary renderer uses Three.js with WebGL 2, batched geometry, instancing, and adaptive supersampling targeting 60 FPS. Every graphics mode renders at least at native resolution. Performance and Ultra Low get their speed from simpler content instead: low-detail "-low" vehicle and cockpit models, a plain sky, and (in Ultra Low) fewer lights, effects and scenery. Browsers without WebGL 2 automatically get a projected Canvas 2D compatibility view. Both renderers use the same simulation and input. Frame rate depends on the browser and hardware.
+The primary renderer uses Three.js with WebGL 2, batched geometry, instancing, and adaptive supersampling targeting 60 FPS. Every graphics mode renders at least at native resolution. Performance and Ultra Low get their speed from simpler content instead: simpler vehicle and cockpit models and, in Ultra Low, fewer lights, effects and roadside objects. All presets share the blue-hour panorama. The road lens widens with speed while the interior uses a separate fixed projection with independent depth. Browsers without WebGL 2 automatically get a projected Canvas 2D compatibility view. Both renderers use the same simulation and input. Frame rate depends on the browser and hardware.
 
-The seven original traffic models are in `art/`. Blender 4.3 generated the editable `.blend` files and the GLB exports using `art/build_cars.py`. Regenerate them with:
+The eight traffic vehicles have distinct badges, grilles and lighting patterns inspired by production cars. Each has a detailed mesh and a simpler version for distant traffic or lower graphics settings. The Canvas renderer uses twelve angles of each vehicle. Rebuild the models and then the image atlas from the repository root with Blender 4.3.
 
 ```sh
 blender -b -t 2 -P art/build_cars.py
+blender -b -P art/render_traffic.py
+blender -b -t 2 -P art/build_stingray.py
+blender -b -P art/render_traffic.py -- --sport
 ```
 
-The left-hand cockpit in `art/cockpit.blend` is a sporty-luxury coupe interior. It has a stitched leather dash with a carbon trim band, chrome edges and an ambient light line. Four round turbine vents have lit rings, and a light-switch panel sits left of the wheel. A floating widescreen driver display sits over the wheel. The portrait center touchscreen has a row of physical climate keys, a hazard button and a volume roller. The flat-bottom wheel has a nappa rim, microfiber grips, touch pads, two drive-mode dials and aluminum paddles. Nightshift supplies its own live gauges and navigation screen. At load time the game adds a clear-coated weave to the "Carbon fiber" material and a pebble grain to the leathers. It also lights the cabin with a warm dome light and cyan and violet ambient fills, matching the "Ambient light" and "Ambient accent" materials. The Canvas renderer draws a simplified version of the same layout. On High, the environment adds a distant city skyline with lit windows and rooftop beacons, a finer star field, lamp reflections and rain ripples on the wet road, light cones under the street lamps, heavier rain, and up to 1.5x supersampling. The closed roof and door frames surround three panes. Their refraction samples the live scene in WebGL, while the Canvas renderer uses a small clipped scene offset. The skyline and night sky are stylized as a futuristic city around the existing freeway route. To regenerate the Blender scene and game asset:
+The wheel and recessed instrument panel sit to the left of the portrait navigation display. The uninterrupted dashboard curves into the door trim. Hold V to inspect the driver's footwell, metal pedals, footrest, center tunnel and passenger trim. Release V to restore the forward view. The switches and drive-mode selectors are decorative.
+
+The cabin blends cool skylight with a warm exposure as the car passes under each streetlight. Both exposures use the same camera and geometry. The full cockpit uses baked contact shading, a clear-coated carbon weave, leather grain and moving specular highlights. The smaller model keeps the same mounting points with fewer facets and simpler surfaces. The Canvas renderer composites separate Cycles renders of the cabin and wheel around the live gauges and navigation screen. The three window panes sample the scene in WebGL. Canvas uses a clipped scene offset.
+
+Run these commands from the repository root with Blender 4.3 to rebuild the editable scene, both GLBs and the Canvas layers. The first command replaces the editable scene, so make geometry changes in the generator or save a separate copy of hand edits first.
 
 ```sh
 blender -b -t 2 -P art/build_cockpit.py
 blender -b -t 2 -P art/build_cockpit.py -- --low
+blender -b art/cockpit.blend -P art/render_cockpit.py
+blender -b art/cockpit.blend -P art/render_cockpit.py -- --lamp
+```
+
+The freeway uses six scenery styles and two depth layers of buildings in front of a distant ridge. Scenery and overpass placements are artistic approximations based on distance along the route. The mapped freeway and exits remain independent of those placements. Pavement, wear and repair marks are anchored to the freeway in both renderers. High detail traffic uses distance to animate the alloy wheels.
+
+The offline texture utilities require a C++17 compiler and libwebp. Apply the filter only once per fresh set of Cycles renders. It preserves the transparent edges and reduces sampling noise on dark surfaces.
+
+```sh
+g++ -std=c++17 -O3 art/pavement.cpp -l:libwebp.so.7 -o /tmp/nightshift-pave
+/tmp/nightshift-pave
+g++ -std=c++17 -fopenmp -O3 art/resolve.cpp -l:libwebp.so.7 -o /tmp/nightshift-resolve
+/tmp/nightshift-resolve assets/fascia*.webp assets/wheel*.webp assets/traffic.webp assets/stingray.webp
 ```
 
 Run `npm test` to check driving, near misses, damage, traffic lane changes, acceleration, the top-speed cap, and gear shifts. Run `node bundle.mjs` to regenerate the portable edition. Bundling uses esbuild 0.25.12 from npm or an executable specified in `ESBUILD_BINARY`.
